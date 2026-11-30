@@ -1,5 +1,9 @@
 lockfile_version: '1'
-apm_version: 0.35.0
+apm_version: 0.39.1
+manifest_targets:
+- claude
+- copilot
+- cursor
 dependencies:
 - repo_url: _local/troubleshoot-consul
   name: troubleshoot-consul
@@ -39,6 +43,32 @@ dependencies:
   local_path: ./agent-packages/troubleshoot-consul/
   content_hash: sha256:0cee2d9c411fc0c59295d1262ec0871f58f24ebac8617439d17e6584756118be
   is_dev: true
+- repo_url: _local/validate-helm-chart
+  name: validate-helm-chart
+  version: 1.0.0
+  package_type: apm_package
+  deployed_files:
+  - .agents/skills/validate-helm-chart
+  - .agents/skills/validate-helm-chart/SKILL.md
+  - .claude/rules/validate-helm-chart.md
+  - .claude/skills/validate-helm-chart
+  - .claude/skills/validate-helm-chart/SKILL.md
+  - .cursor/rules/validate-helm-chart.mdc
+  - .github/instructions/validate-helm-chart.instructions.md
+  deployed_file_hashes:
+    .agents/skills/validate-helm-chart/SKILL.md: sha256:813860e61168f5a609482ab021c8daaf40bfb56741a06c859549772476949e12
+    .claude/rules/validate-helm-chart.md: sha256:541d0c01a648a16d9ce2740a4539646eb881cc971521498269c8e99996c8f061
+    .claude/skills/validate-helm-chart/SKILL.md: sha256:813860e61168f5a609482ab021c8daaf40bfb56741a06c859549772476949e12
+    .cursor/rules/validate-helm-chart.mdc: sha256:482077ce3ca1340c6da9011b4874d2fcca40771ca44c96dd8c43e7dc4987a7be
+    .github/instructions/validate-helm-chart.instructions.md: sha256:6df21358e5c6b5280ffd3abd5e3df20df616b5cf31c240ca2eae4c75459608ba
+  source: local
+  local_path: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:80492904caad5caae1175f644dddd046252ac17ade5757f11faaec48ba139fc9
+  is_dev: true
+  package_targets:
+  - claude
+  - copilot
+  - cursor
 deployments:
 - kind: project-relative
   target: claude
@@ -49,6 +79,15 @@ deployments:
   - ./agent-packages/troubleshoot-consul/
   active_owner: ./agent-packages/troubleshoot-consul/
   content_hash: sha256:3f070432087669b7e48ccee11e1198d5f1c22c06cca836c4cc16313f98ac58cd
+- kind: project-relative
+  target: claude
+  value: .claude/rules/validate-helm-chart.md
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:541d0c01a648a16d9ce2740a4539646eb881cc971521498269c8e99996c8f061
 - kind: project-relative
   target: claude
   value: .claude/skills/troubleshoot-consul
@@ -103,6 +142,24 @@ deployments:
   - ./agent-packages/troubleshoot-consul/
   active_owner: ./agent-packages/troubleshoot-consul/
   content_hash: sha256:b9938dbb111ac1e1f2182696a4588a9d01d7df2ed7ffa032f06641514c41ba28
+- kind: project-relative
+  target: claude
+  value: .claude/skills/validate-helm-chart
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/validate-helm-chart/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:813860e61168f5a609482ab021c8daaf40bfb56741a06c859549772476949e12
 - kind: project-relative
   target: copilot
   value: .agents/skills/troubleshoot-consul
@@ -159,6 +216,24 @@ deployments:
   content_hash: sha256:b9938dbb111ac1e1f2182696a4588a9d01d7df2ed7ffa032f06641514c41ba28
 - kind: project-relative
   target: copilot
+  value: .agents/skills/validate-helm-chart
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/validate-helm-chart/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:813860e61168f5a609482ab021c8daaf40bfb56741a06c859549772476949e12
+- kind: project-relative
+  target: copilot
   value: .github/instructions/troubleshoot-consul.instructions.md
   runtime: null
   scope: project
@@ -166,6 +241,15 @@ deployments:
   - ./agent-packages/troubleshoot-consul/
   active_owner: ./agent-packages/troubleshoot-consul/
   content_hash: sha256:e7d836d8445defa21ca5f5defc28405f3b8a5fd66d2feeff853de5e18b874d39
+- kind: project-relative
+  target: copilot
+  value: .github/instructions/validate-helm-chart.instructions.md
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:6df21358e5c6b5280ffd3abd5e3df20df616b5cf31c240ca2eae4c75459608ba
 - kind: project-relative
   target: cursor
   value: .cursor/rules/troubleshoot-consul.mdc
@@ -175,3 +259,12 @@ deployments:
   - ./agent-packages/troubleshoot-consul/
   active_owner: ./agent-packages/troubleshoot-consul/
   content_hash: sha256:998adb71f4087bfc96aaaf482cace0cde1c04749ff992d21b1cb0a7b4e57c3b8
+- kind: project-relative
+  target: cursor
+  value: .cursor/rules/validate-helm-chart.mdc
+  runtime: null
+  scope: project
+  owners:
+  - ./agent-packages/validate-helm-chart/
+  active_owner: ./agent-packages/validate-helm-chart/
+  content_hash: sha256:482077ce3ca1340c6da9011b4874d2fcca40771ca44c96dd8c43e7dc4987a7be
