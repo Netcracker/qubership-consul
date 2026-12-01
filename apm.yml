@@ -13,3 +13,4 @@ scripts: {}
 devDependencies:
   apm:
     - ./agent-packages/troubleshoot-consul/
+    - ./agent-packages/validate-helm-chart/
