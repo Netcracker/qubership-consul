@@ -99,6 +99,50 @@ global.tls.certManager.clusterIssuerName: "example-tls-issuer"
 
 Where `global.tls.certManager.clusterIssuerName` is the real name of CertManager cluster issuer.
 
+### ClusterIssuer CA Requirements
+
+**Important**: The CA certificate of the `ClusterIssuer` must allow issuing subordinate CAs.
+Do not use a `ClusterIssuer` whose CA certificate has the path length constraint `pathlen=0`
+(`X509v3 Basic Constraints: critical, CA:TRUE, pathlen:0`).
+
+Consul uses its own built-in CA. For more information, refer to
+[Enable TLS encryption with built-in certificate authority](https://developer.hashicorp.com/consul/docs/secure/encryption/tls/enable/new/builtin).
+Consul client agents generate their own certificates at startup with `consul tls cert create`, because each certificate
+must contain the IP addresses of the client pod and its node. This requires the CA private key in the Consul namespace,
+so the chart does not issue the server and client certificates directly from the `ClusterIssuer`. Instead, the chart
+creates the following chain:
+
+```text
+ClusterIssuer CA -> consul-ca (subordinate CA, isCA: true) -> consul-server / client certificates
+```
+
+When the `ClusterIssuer` CA has `pathlen=0`, it is not allowed to have a CA below it. CertManager still issues
+`consul-ca` and reports the certificate as `Ready`, but every certificate signed by `consul-ca` fails the chain
+verification. As a result:
+
+* Consul servers cannot establish TLS on the internal RPC port and fail with
+  `x509: too many intermediates for path length constraint` and `tls: bad certificate`. No cluster leader is elected
+  and the server pods go to `CrashLoopBackOff`.
+* HTTPS clients, for example, integration tests, fail with
+  `CERTIFICATE_VERIFY_FAILED ... path length constraint exceeded`.
+
+Use a `ClusterIssuer` whose CA has no path length constraint or has `pathlen` of 1 or more. Alternatively, leave
+`global.tls.certManager.clusterIssuerName` empty to use the self-signed `Issuer` created by the chart.
+
+To check the CA of the `ClusterIssuer`, run the following command against the secret referenced in
+`spec.ca.secretName` of the `ClusterIssuer`:
+
+```bash
+kubectl get secret <ca-secret-name> -n <cert-manager-namespace> -o jsonpath='{.data.tls\.crt}' | base64 -d \
+  | openssl x509 -noout -text | grep -A1 "Basic Constraints"
+```
+
+If the output contains `pathlen:0`, this `ClusterIssuer` cannot be used for Consul.
+
+**Note**: If you change `global.tls.certManager.clusterIssuerName` for an existing installation, delete the
+`consul-ca-cert` and `consul-server-cert` secrets before the upgrade. CertManager does not reissue
+`consul-server-cert` when only the CA changes, so the server certificate remains signed by the previous CA.
+
 ## Manual Certificates Generation
 
 If you need to generate Consul certificates manually, pay attention, `server` and `client` certificates must be generated with
