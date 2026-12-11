@@ -73,10 +73,9 @@ spec:
 
       {{- if not (eq (include "openshift.enabled" .) "true") }}
       securityContext:
-        {{- include "consul.globalPodSecurityContext" . | nindent 8 }}
-        {{- with .Values.client.securityContext }}
-        {{- toYaml . | nindent 8 -}}
-        {{- end }}
+        {{- $securityContext := include "consul.globalPodSecurityContext" . | fromYaml }}
+        {{- $securityContext = mergeOverwrite $securityContext (.Values.client.securityContext | default dict) }}
+        {{- toYaml $securityContext | nindent 8 }}
       {{- end }}
 
       {{- if .Values.client.priorityClassName }}
