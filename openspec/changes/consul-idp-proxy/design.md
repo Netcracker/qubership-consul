@@ -1,8 +1,6 @@
 # Design: Consul IdP Proxy
 
-The detailed walkthrough (cookies, diagrams, IdP specifics, local stand) is in [overview.ru.md](overview.ru.md); the
-report of what was built and checked on the stand is in [summary.ru.md](summary.ru.md). This document records the
-decisions.
+This document records the decisions; the normative requirements are in [specs/](specs/).
 
 ## Context
 
@@ -37,7 +35,7 @@ Service answers 401 without credentials.
 
 ### 2. The proxy is the OIDC client (not auth-bff)
 
-The first draft reused Cloud Core auth-bff and a wrapper iframe page ([overview-v1-auth-bff.ru.md](overview-v1-auth-bff.ru.md)).
+The first draft reused Cloud Core auth-bff and a wrapper iframe page.
 Dropped: the auth-bff client issues a lightweight access token without roles/`aud`, and the Consul UI cannot run the
 login module. The proxy runs the authorization code flow with PKCE S256 itself, as a public client; a client secret is
 optional (confidential client).
