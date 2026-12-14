@@ -109,7 +109,7 @@ func run() error {
 
 	consulTransport, err := transport(cfg.ConsulCAFile, false, cfg.UpstreamTimeout)
 	if err != nil {
-		return fmt.Errorf("Consul TLS: %w", err)
+		return fmt.Errorf("consul TLS: %w", err)
 	}
 	cc := consul.New(cfg.ConsulAddr, &http.Client{Transport: consulTransport, Timeout: 30 * time.Second})
 

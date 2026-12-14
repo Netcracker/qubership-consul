@@ -122,7 +122,7 @@ func (c *Client) read(ctx context.Context, name, key string) (string, bool, erro
 	if err != nil {
 		return "", false, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
@@ -158,7 +158,7 @@ func (c *Client) create(ctx context.Context, name, key, value string, labels map
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusCreated, http.StatusOK:
 		return false, nil

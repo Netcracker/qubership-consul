@@ -48,7 +48,7 @@ func (c *Client) Login(ctx context.Context, authMethod, jwt string, meta map[str
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -70,7 +70,7 @@ func (c *Client) Logout(ctx context.Context, secretID string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w: logout returned %d", ErrUpstream, resp.StatusCode)

@@ -192,7 +192,7 @@ func (c *Client) Logout(ctx context.Context, refreshToken string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("IdP logout returned %d", resp.StatusCode)
@@ -235,7 +235,7 @@ func (c *Client) token(ctx context.Context, form url.Values) (*Tokens, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var tr tokenResponse
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(body, &tr)
@@ -304,7 +304,7 @@ func fetchDiscovery(ctx context.Context, hc *http.Client, u string) (*discovery,
 	if err != nil {
 		return nil, fmt.Errorf("discovery request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("discovery %s returned %d", u, resp.StatusCode)
 	}
