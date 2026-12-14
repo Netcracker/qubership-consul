@@ -2147,8 +2147,8 @@ platform IdP (Keycloak); the proxy exchanges the IdP JWT for a Consul ACL token 
 points to the proxy instead of the Consul UI service.
 
 The proxy is enabled by default, but it is deployed only when the address of the UI is known (`idpProxy.publicUrl` or
-`ui.ingress.hosts`). The auth methods, policies, roles and binding rules are created at deploy time by the Consul ACL
-Configurator operator, so `consulAclConfigurator.enabled` must be `true`.
+`ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`: the auth methods, policies, roles and binding rules are
+created at deploy time by the Consul ACL Configurator operator.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -2160,8 +2160,11 @@ Configurator operator, so `consulAclConfigurator.enabled` must be `true`.
 | `idpProxy.oidc.audiences` | `[]` | Accepted `aud` values. Empty: the client of the issuer. |
 | `idpProxy.consul.authMethod` | `platform-idp` | Base name of the JWT auth methods. |
 | `idpProxy.consul.jwksUrl` | `[]` | JWKS URLs in the order of the issuers. Empty: `<internalUrl or issuer>/protocol/openid-connect/certs`. |
+| `idpProxy.acl.idpRoles.read` | `["consul-read"]` | IdP roles with read access to the key-value store (Consul role `idp-read`, policy `idp-read-policy`). Empty: the level is not created. |
+| `idpProxy.acl.idpRoles.admin` | `["consul-admin"]` | IdP roles with full access (Consul role `idp-admin`, policy `global-management`). Empty: the level is not created. |
+| `idpProxy.cookieSecret.value` / `existingSecret` | `""` | Key that encrypts the session cookies (at least 32 characters). Empty: the proxy generates a key on the first start and keeps it in the Secret `<fullname>-idp-proxy-session-key`, which is created by the proxy (not by Helm) and survives upgrades and uninstall. To rotate the key, delete that Secret and restart the proxy pods; all users log in again. |
 
-The IdP roles are fixed: `consul-read` gets read access to the key-value store (Consul role `idp-read`), `consul-admin` gets full access (Consul role `idp-admin`, policy `global-management`). The CA certificate of the IdP is taken from the Secret `defaultsslcertificate` (key `ca.crt`); the Secret is optional. Neither is a deploy parameter.
+A user with a role from a list gets the access level of the list; a user without any of the roles cannot log in. The CA certificate of the IdP is taken from the Secret `defaultsslcertificate` (key `ca.crt`); the Secret is optional and is not a deploy parameter.
 
 A user opens `/auth/login` to log in at the first issuer, or `/auth/login?idp=1` for the second one. API clients can send
 `Authorization: Bearer <JWT>`: the proxy picks the auth method by the `iss` claim.

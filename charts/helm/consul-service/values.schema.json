@@ -4421,6 +4421,46 @@
                     "title": "The idpProxy.consul schema",
                     "description": "idpProxy.consul parameters"
                 },
+                "acl": {
+                    "type": "object",
+                    "properties": {
+                        "idpRoles": {
+                            "type": "object",
+                            "properties": {
+                                "read": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "default": [
+                                        "consul-read"
+                                    ],
+                                    "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles/properties/read",
+                                    "title": "The idpProxy.acl.idpRoles.read schema",
+                                    "description": "IdP roles with read access to the key-value store (Consul role idp-read, policy key_prefix \"\" read). Empty: the level is not created"
+                                },
+                                "admin": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "default": [
+                                        "consul-admin"
+                                    ],
+                                    "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles/properties/admin",
+                                    "title": "The idpProxy.acl.idpRoles.admin schema",
+                                    "description": "IdP roles with full access (Consul role idp-admin, policy global-management). Empty: the level is not created"
+                                }
+                            },
+                            "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles",
+                            "title": "The idpProxy.acl.idpRoles schema",
+                            "description": "IdP roles by access level"
+                        }
+                    },
+                    "$id": "#/properties/idpProxy/properties/acl",
+                    "title": "The idpProxy.acl schema",
+                    "description": "Access of the IdP users to Consul"
+                },
                 "cookieSecret": {
                     "type": "object",
                     "properties": {
@@ -4429,7 +4469,7 @@
                             "default": "",
                             "$id": "#/properties/idpProxy/properties/cookieSecret/properties/value",
                             "title": "The idpProxy.cookieSecret.value schema",
-                            "description": "Key material (at least 32 characters) that encrypts the cookies. Empty: generated once and kept on upgrades"
+                            "description": "Key material (at least 32 characters) that encrypts the cookies. Empty (and no existingSecret): the proxy generates a key and keeps it in the Secret <fullname>-idp-proxy-session-key"
                         },
                         "existingSecret": {
                             "type": "string",

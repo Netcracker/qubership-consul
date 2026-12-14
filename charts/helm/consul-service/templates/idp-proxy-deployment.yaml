@@ -10,8 +10,9 @@
 {{- else }}
 {{- $consulAddr = printf "http://%s-server.%s.svc:8500" (include "consul.fullname" .) .Release.Namespace }}
 {{- end }}
-{{- $cookieSecretName := default (printf "%s-cookie" $name) $p.cookieSecret.existingSecret }}
-{{- $cookieSecretKey := default "cookie-secret" $p.cookieSecret.existingSecretKey }}
+{{- $cookie := default dict $p.cookieSecret }}
+{{- $cookieSecretName := default (printf "%s-cookie" $name) $cookie.existingSecret }}
+{{- $cookieSecretKey := ternary (default "cookie-secret" $cookie.existingSecretKey) "cookie-secret" (not (empty $cookie.existingSecret)) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,6 +55,7 @@ spec:
       annotations:
         "consul.hashicorp.com/connect-inject": "false"
     spec:
+      serviceAccountName: {{ $name }}
       affinity:
       {{- if $p.affinity }}
         {{- tpl ($p.affinity | toYaml) . | nindent 8 }}
@@ -146,11 +148,21 @@ spec:
             - name: CONSUL_CA_FILE
               value: /etc/idp-proxy/consul-ca/ca.crt
             {{- end }}
+            {{- if or $cookie.value $cookie.existingSecret }}
             - name: COOKIE_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ $cookieSecretName }}
                   key: {{ $cookieSecretKey }}
+            {{- else }}
+            {{- /* The proxy creates this Secret with a random key on the first start; all replicas read it. */}}
+            - name: COOKIE_SECRET_KUBE_NAME
+              value: {{ include "consul.idpProxy.sessionKeySecret" . | quote }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- end }}
             - name: REFRESH_TOKEN_LOGIN_BEFORE
               value: {{ $p.refreshTokenLoginBefore | quote }}
             - name: CONSUL_TOKEN_REFRESH_BEFORE

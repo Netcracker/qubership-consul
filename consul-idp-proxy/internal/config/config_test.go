@@ -59,3 +59,33 @@ func TestAuthMethodName(t *testing.T) {
 		t.Fatal("unexpected names")
 	}
 }
+
+func TestCookieSecretSources(t *testing.T) {
+	idp := map[string]string{"OIDC_ISSUERS": "https://a.example.com/realms/x", "OIDC_CLIENT_IDS": "ui"}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range idp {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	cfg, err := load(with(map[string]string{"COOKIE_SECRET_KUBE_NAME": "keys", "POD_NAMESPACE": "consul"}))
+	if err != nil || cfg.CookieSecretKubeName != "keys" || cfg.CookieSecretKubeKey != "cookie-secret" ||
+		cfg.PodNamespace != "consul" || cfg.CookieSecretGenerated {
+		t.Fatalf("kube secret: cfg=%+v err=%v", cfg, err)
+	}
+
+	cfg, err = load(with(map[string]string{"COOKIE_SECRET": strings.Repeat("x", 32), "COOKIE_SECRET_KUBE_NAME": "keys"}))
+	if err != nil || cfg.CookieSecretKubeName != "" || string(cfg.CookieSecret) != strings.Repeat("x", 32) {
+		t.Fatalf("an explicit COOKIE_SECRET must win: cfg=%+v err=%v", cfg, err)
+	}
+
+	cfg, err = load(with(nil))
+	if err != nil || !cfg.CookieSecretGenerated {
+		t.Fatalf("no source: cfg=%+v err=%v", cfg, err)
+	}
+}

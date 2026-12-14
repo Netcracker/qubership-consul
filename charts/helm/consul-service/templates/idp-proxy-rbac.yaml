@@ -1,0 +1,57 @@
+{{- if include "consul.idpProxy.enabled" . }}
+{{- $name := printf "%s-idp-proxy" (include "consul.fullname" .) }}
+{{- $c := default dict .Values.idpProxy.cookieSecret }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "consul.name" . }}
+    release: {{ .Release.Name }}
+    component: idp-proxy
+    {{- include "consul-service.defaultLabels" . | nindent 4 }}
+{{- if not (or $c.value $c.existingSecret) }}
+{{- /* The proxy creates the Secret with the cookie key on the first start and reads it afterwards. The Secret is
+       not managed by Helm: it survives upgrades and uninstall, so the users stay logged in. create cannot be
+       limited by resourceNames in Kubernetes RBAC. */}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "consul.name" . }}
+    release: {{ .Release.Name }}
+    component: idp-proxy
+    {{- include "consul-service.defaultLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ include "consul.idpProxy.sessionKeySecret" . | quote }}]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ template "consul.name" . }}
+    release: {{ .Release.Name }}
+    component: idp-proxy
+    {{- include "consul-service.defaultLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}

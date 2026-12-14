@@ -2418,12 +2418,11 @@ consulAclConfigurator:
 # Users log in at the platform IdP; the proxy exchanges the IdP JWT for a Consul ACL token through the Consul
 # JWT auth method and injects X-Consul-Token. The session is kept in encrypted cookies, the proxy is stateless.
 # When enabled, the UI Ingress / HTTPRoute (ui.ingress) point to the proxy instead of the Consul UI service.
-# The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles consul-read and consul-admin are
-# created at deploy time by the Consul ACL Configurator operator, which therefore must be enabled
-# (consulAclConfigurator.enabled).
+# The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles (acl.idpRoles) are
+# created at deploy time by the Consul ACL Configurator operator.
 #
-# The proxy is deployed by default, but only when the address of the UI is known (publicUrl or ui.ingress.hosts);
-# set enabled: false to keep the UI without it.
+# The proxy is deployed by default, but only when the address of the UI is known (publicUrl or ui.ingress.hosts) and
+# the Consul ACL Configurator is enabled (consulAclConfigurator.enabled); set enabled: false to keep the UI without it.
 idpProxy:
   enabled: true
   dockerImage: ghcr.io/netcracker/qubership-consul-idp-proxy:main
@@ -2467,8 +2466,20 @@ idpProxy:
     # JWKS URLs of the IdPs used by Consul to verify the tokens, in the order of the issuers. Empty or missing entry:
     # <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs.
     jwksUrl: []
+  # IdP roles (the realm roles of the token) that get access to Consul. The chart creates the policies, the Consul roles
+  # and the binding rules for them. A user with a role from a list gets the access level of the list; the access of the
+  # roles is added up. A user without any of the roles cannot log in. Leave a list empty to not create its level.
+  acl:
+    idpRoles:
+      # Read of the key-value store (policy idp-read-policy: key_prefix "" { policy = "read" }), Consul role idp-read.
+      read: ["consul-read"]
+      # Full access, the built-in policy global-management, Consul role idp-admin.
+      admin: ["consul-admin"]
   # The key that encrypts the cookies, at least 32 characters, shared by all replicas.
-  # Use an existing Secret, set the value, or leave both empty to generate and keep a random one.
+  # Use an existing Secret or set the value. When both are empty, the proxy generates a random key on the first start
+  # and keeps it in the Secret <fullname>-idp-proxy-session-key (created by the proxy, not by Helm, so it survives
+  # upgrades, helm template based deployments and uninstall). Delete that Secret and restart the proxy to rotate the key;
+  # all users then log in again.
   cookieSecret:
     value: ""
     existingSecret: ""

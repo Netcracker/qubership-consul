@@ -21,6 +21,7 @@ import (
 	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/config"
 	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/consul"
 	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/idp"
+	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/kube"
 	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/proxy"
 	"github.com/Netcracker/qubership-consul/consul-idp-proxy/internal/seal"
 )
@@ -43,6 +44,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if cfg.CookieSecretKubeName != "" {
+		key, err := sharedCookieKey(ctx, cfg, log)
+		if err != nil {
+			return fmt.Errorf("cookie key from the Secret %s: %w", cfg.CookieSecretKubeName, err)
+		}
+		cfg.CookieSecret = []byte(key)
+	}
 	if cfg.CookieSecretGenerated {
 		cfg.CookieSecret = make([]byte, 32)
 		_, _ = rand.Read(cfg.CookieSecret)
@@ -128,6 +136,32 @@ func run() error {
 		return srv.Shutdown(sctx)
 	}
 	return nil
+}
+
+// sharedCookieKey reads the cookie key from the Kubernetes Secret, or creates the Secret with a random key
+// when it does not exist yet. Transient API errors are retried for about a minute.
+func sharedCookieKey(ctx context.Context, cfg *config.Config, log *slog.Logger) (string, error) {
+	kc, err := kube.InCluster(cfg.PodNamespace)
+	if err != nil {
+		return "", err
+	}
+	labels := map[string]string{"app.kubernetes.io/component": "idp-proxy"}
+	for attempt := 1; ; attempt++ {
+		key, created, err := kc.SharedKey(ctx, cfg.CookieSecretKubeName, cfg.CookieSecretKubeKey, labels)
+		if err == nil {
+			if created {
+				log.Info("cookie key generated and stored", "secret", kc.Namespace+"/"+cfg.CookieSecretKubeName)
+			} else {
+				log.Info("cookie key loaded", "secret", kc.Namespace+"/"+cfg.CookieSecretKubeName)
+			}
+			return key, nil
+		}
+		if attempt == 12 || ctx.Err() != nil {
+			return "", err
+		}
+		log.Warn("cannot get the cookie key, retrying", "error", err)
+		time.Sleep(5 * time.Second)
+	}
 }
 
 func transport(caFile string, insecure bool, responseTimeout time.Duration) (*http.Transport, error) {

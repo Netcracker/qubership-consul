@@ -415,13 +415,21 @@ Empty when neither is set.
 {{- end -}}
 
 {{/*
-"true" when the IdP proxy is deployed: idpProxy.enabled and the address of the UI is known. The proxy is enabled by
-default, but there is nothing to log in to without the UI address, so such an installation is left as it was.
+"true" when the IdP proxy is deployed: idpProxy.enabled, the address of the UI is known and the Consul ACL Configurator
+is enabled. The proxy is enabled by default, but there is nothing to log in to without the UI address, and without the
+operator there are no auth methods and roles to log in with, so such an installation is left as it was.
 */}}
 {{- define "consul.idpProxy.enabled" -}}
     {{- $p := default dict .Values.idpProxy -}}
-    {{- if and $p.enabled (include "consul.idpProxy.publicUrl" .) -}}true{{- end -}}
+    {{- $acl := default dict .Values.consulAclConfigurator -}}
+    {{- if and $p.enabled $acl.enabled (include "consul.idpProxy.publicUrl" .) -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+Secret in which the IdP proxy keeps its generated cookie key when no key is given in idpProxy.cookieSecret. It is
+created by the proxy, not by Helm, so its value does not depend on Helm lookup (helm template, GitOps tools).
+*/}}
+{{- define "consul.idpProxy.sessionKeySecret" -}}{{- printf "%s-idp-proxy-session-key" (include "consul.fullname" .) -}}{{- end -}}
 
 {{/*
 Secret with the CA certificate of the IdP (key ca.crt). It is provided by the platform and is not a deploy parameter.
@@ -479,14 +487,16 @@ Selector of a Consul binding rule: the user has any of the IdP roles passed as a
 {{- end -}}
 
 {{/*
-JSON of the ConsulACL resource of idpProxy: the policies, roles and binding rules of the fixed IdP roles
-(consul-read and consul-admin). The read level gets the policy idp-read-policy (read of the key-value store), the admin level
-gets the built-in policy global-management. A level without IdP roles is not created.
+JSON of the ConsulACL resource of idpProxy: the policies, roles and binding rules of the IdP roles listed in
+idpProxy.acl.idpRoles (default consul-read and consul-admin). The read level gets the policy idp-read-policy (read of the
+key-value store), the admin level gets the built-in policy global-management. A level without IdP roles is not created.
 */}}
 {{- define "consul.idpProxy.aclJson" -}}
     {{- $p := default dict .Values.idpProxy -}}
     {{- $consul := default dict $p.consul -}}
+    {{- $acl := default dict $p.acl -}}
     {{- $idpRoles := dict "read" (list "consul-read") "admin" (list "consul-admin") -}}
+    {{- if hasKey $acl "idpRoles" -}}{{- $idpRoles = default dict $acl.idpRoles -}}{{- end -}}
     {{- $methods := include "consul.idpProxy.authMethods" . | fromJsonArray -}}
     {{- $policies := list -}}
     {{- $roles := list -}}

@@ -39,7 +39,14 @@ type Config struct {
 	CookieSecret []byte
 	// CookieSecretGenerated is true when no secret was configured and a random one is used.
 	CookieSecretGenerated bool
-	CookieSecure          bool
+	// CookieSecretKubeName, when set and COOKIE_SECRET is not, is the Kubernetes Secret that keeps the
+	// shared key: the first replica creates it with a random value, the others read it.
+	CookieSecretKubeName string
+	// CookieSecretKubeKey is the key in that Secret (default cookie-secret).
+	CookieSecretKubeKey string
+	// PodNamespace is the namespace of the Secret; empty: the namespace of the service account.
+	PodNamespace string
+	CookieSecure bool
 
 	// RefreshTokenLoginBefore: send the user to the IdP login form when the refresh token expires sooner.
 	RefreshTokenLoginBefore time.Duration
@@ -191,6 +198,10 @@ func Load(getenv func(string) string) (*Config, error) {
 			errs = append(errs, errors.New("COOKIE_SECRET must be at least 32 characters"))
 		}
 		cfg.CookieSecret = []byte(s)
+	} else if name := get("COOKIE_SECRET_KUBE_NAME", ""); name != "" {
+		cfg.CookieSecretKubeName = name
+		cfg.CookieSecretKubeKey = get("COOKIE_SECRET_KUBE_KEY", "cookie-secret")
+		cfg.PodNamespace = get("POD_NAMESPACE", "")
 	} else {
 		cfg.CookieSecretGenerated = true
 	}
