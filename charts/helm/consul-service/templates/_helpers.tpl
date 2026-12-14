@@ -930,8 +930,7 @@ Backup Daemon storage class from various places.
 Server security context
 */}}
 {{- define "server.securityContext" -}}
-{{- $securityContext := include "consul.globalPodSecurityContext" . | fromYaml }}
-{{- $securityContext = mergeOverwrite $securityContext (.Values.server.securityContext | default dict) }}
+{{- $securityContext := mergeOverwrite (include "consul.globalPodSecurityContext" . | fromYaml) (.Values.server.securityContext | default dict) }}
 {{- if and (ne (.Values.INFRA_CONSUL_FS_GROUP | toString) "<nil>") .Values.global.cloudIntegrationEnabled }}
 {{- $_ := set $securityContext "fsGroup" .Values.INFRA_CONSUL_FS_GROUP }}
 {{- end }}
