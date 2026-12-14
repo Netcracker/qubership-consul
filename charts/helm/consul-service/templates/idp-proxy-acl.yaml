@@ -1,7 +1,6 @@
 {{- $p := default dict .Values.idpProxy }}
-{{- $idpRoles := default dict (default dict $p.acl).idpRoles }}
 {{- /* The policies, roles and binding rules of the IdP roles are applied by the Consul ACL Configurator operator. */}}
-{{- if and $p.enabled .Values.consulAclConfigurator.enabled (or $idpRoles.read $idpRoles.admin) }}
+{{- if and (include "consul.idpProxy.enabled" .) .Values.consulAclConfigurator.enabled }}
 apiVersion: {{ .Values.consulAclConfigurator.apiGroup | default "netcracker.com" }}/v1
 kind: ConsulACL
 metadata:

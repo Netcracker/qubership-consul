@@ -2418,33 +2418,39 @@ consulAclConfigurator:
 # Users log in at the platform IdP; the proxy exchanges the IdP JWT for a Consul ACL token through the Consul
 # JWT auth method and injects X-Consul-Token. The session is kept in encrypted cookies, the proxy is stateless.
 # When enabled, the UI Ingress / HTTPRoute (ui.ingress) point to the proxy instead of the Consul UI service.
-# The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles (acl.idpRoles) are
+# The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles consul-read and consul-admin are
 # created at deploy time by the Consul ACL Configurator operator, which therefore must be enabled
 # (consulAclConfigurator.enabled).
+#
+# The proxy is deployed by default, but only when the address of the UI is known (publicUrl or ui.ingress.hosts);
+# set enabled: false to keep the UI without it.
 idpProxy:
-  enabled: false
+  enabled: true
   dockerImage: ghcr.io/netcracker/qubership-consul-idp-proxy:main
   replicas: 2
-  # External URL of the Consul UI without a path, the same host as in ui.ingress.hosts. Required.
+  # External URL of the Consul UI without a path. Empty: https://<the first host of ui.ingress.hosts>.
   # The IdP client must allow the redirect URI <publicUrl>/auth/callback.
   publicUrl: ""
   oidc:
-    # External issuer, exactly as in the "iss" claim, for example https://<gateway>/auth/realms/<realm>. Required.
-    issuer: ""
-    # Client of the IdP (public client with PKCE S256). Required.
-    clientId: ""
-    # Internal URL of the realm used by the proxy for discovery, token, JWKS and logout requests, for example
-    # http://identity-provider.<namespace>:8080/auth/realms/<realm>. The proxy sends the external
-    # X-Forwarded-* headers, so the issuer of the tokens stays external. Empty: the proxy calls the issuer URL.
-    internalUrl: ""
+    # External issuers, exactly as in the "iss" claim, for example https://<gateway>/auth/realms/<realm>. Each issuer gets
+    # its own Consul auth method (the first one is named consul.authMethod, the others <name>-1, <name>-2, ...).
+    # The variable ${CLOUD_PUBLIC_HOST} is substituted by the deployment tooling, not by Helm.
+    issuer:
+      - "https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"
+    # Clients of the IdPs (public clients with PKCE S256), one per issuer in the same order: clientId[i] must exist in
+    # issuer[i]. The default is a placeholder, the client must be created in the IdP or the list set to the real names.
+    clientId:
+      - "consul-ui"
+    # Internal URLs of the realms used by the proxy for discovery, token, JWKS and logout requests, for example
+    # http://identity-provider.<namespace>:8080/auth/realms/<realm>, in the order of the issuers (an entry may be
+    # empty, the list may be shorter). The proxy sends the external X-Forwarded-* headers, so the issuer of the tokens
+    # stays external. Empty: the proxy calls the issuer URL.
+    internalUrl: []
     # Accepted "aud" values. Empty: the proxy does not check them, Consul does (BoundAudiences).
     audiences: []
     scopes: "openid profile email"
     # Claim with the username. When the claim is missing, "sub" is used.
     usernameClaim: ""
-    # Secret with the CA certificate of the IdP and the key in it (default ca.crt).
-    caSecret: ""
-    caSecretKey: ""
     # Development only: do not verify the TLS certificate of the IdP.
     insecureSkipVerify: false
     # Only for a confidential client: the existing Secret and the key (default client-secret).
@@ -2456,19 +2462,11 @@ idpProxy:
     # global.tls.httpsOnly is true).
     addr: ""
     # JWT auth method used for /v1/acl/login. It is created by the Consul ACL Configurator operator from the oidc
-    # settings: issuer, audiences (the clientId when empty), usernameClaim and the CA from oidc.caSecret.
+    # settings: issuer, audiences (the clientId when empty), usernameClaim and the CA from the Secret defaultsslcertificate.
     authMethod: "platform-idp"
-    # JWKS URL of the IdP used by Consul to verify the tokens. Empty: <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs.
-    jwksUrl: ""
-  # IdP roles (the realm roles of the token) that get access to Consul. The chart creates the policies, the Consul roles
-  # and the binding rules for them. A user with a role from a list gets the access level of the list; the access of the
-  # roles is added up. A user without any of the roles cannot log in. Leave a list empty to not create its level.
-  acl:
-    idpRoles:
-      # Read of the key-value store (policy idp-read-policy: key_prefix "" { policy = "read" }), Consul role idp-read.
-      read: ["consul-read"]
-      # Full access, the built-in policy global-management, Consul role idp-admin.
-      admin: ["consul-admin"]
+    # JWKS URLs of the IdPs used by Consul to verify the tokens, in the order of the issuers. Empty or missing entry:
+    # <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs.
+    jwksUrl: []
   # The key that encrypts the cookies, at least 32 characters, shared by all replicas.
   # Use an existing Secret, set the value, or leave both empty to generate and keep a random one.
   cookieSecret:

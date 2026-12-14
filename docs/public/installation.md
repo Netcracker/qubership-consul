@@ -2139,6 +2139,33 @@ Where:
    Kubernetes 1.17+. Earlier, `failure-domain.beta.kubernetes.io/zone` was used.
 * `role` and `compute` are the sample name and value of the label that defines the region to run Consul server pods.
 
+## Consul IdP Proxy
+
+`idpProxy` deploys `consul-idp-proxy`, a stateless reverse proxy in front of the Consul UI and API. Users log in at the
+platform IdP (Keycloak); the proxy exchanges the IdP JWT for a Consul ACL token through a Consul JWT auth method and adds
+`X-Consul-Token` to the requests. The session lives in encrypted cookies. The UI Ingress or HTTPRoute (`ui.ingress`)
+points to the proxy instead of the Consul UI service.
+
+The proxy is enabled by default, but it is deployed only when the address of the UI is known (`idpProxy.publicUrl` or
+`ui.ingress.hosts`). The auth methods, policies, roles and binding rules are created at deploy time by the Consul ACL
+Configurator operator, so `consulAclConfigurator.enabled` must be `true`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `idpProxy.enabled` | `true` | Deploy the proxy. |
+| `idpProxy.publicUrl` | `""` | External URL of the Consul UI without a path. Empty: `https://<the first host of ui.ingress.hosts>`. The IdP client must allow the redirect URI `<publicUrl>/auth/callback`. |
+| `idpProxy.oidc.issuer` | `["https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"]` | External issuers, exactly as in the `iss` claim of the tokens. `${CLOUD_PUBLIC_HOST}` is substituted by the deployment tooling, not by Helm. Each issuer gets its own Consul auth method: `idpProxy.consul.authMethod` for the first one, `<name>-1`, `<name>-2`, ... for the others. |
+| `idpProxy.oidc.clientId` | `["consul-ui"]` | Public clients (PKCE S256), one per issuer in the same order: `clientId[i]` must exist in `issuer[i]`. `consul-ui` is a placeholder, the client must be created in the IdP. The lists must have the same length. |
+| `idpProxy.oidc.internalUrl` | `[]` | In-cluster URLs of the realms for server-side calls, in the order of the issuers (an entry may be empty). |
+| `idpProxy.oidc.audiences` | `[]` | Accepted `aud` values. Empty: the client of the issuer. |
+| `idpProxy.consul.authMethod` | `platform-idp` | Base name of the JWT auth methods. |
+| `idpProxy.consul.jwksUrl` | `[]` | JWKS URLs in the order of the issuers. Empty: `<internalUrl or issuer>/protocol/openid-connect/certs`. |
+
+The IdP roles are fixed: `consul-read` gets read access to the key-value store (Consul role `idp-read`), `consul-admin` gets full access (Consul role `idp-admin`, policy `global-management`). The CA certificate of the IdP is taken from the Secret `defaultsslcertificate` (key `ca.crt`); the Secret is optional. Neither is a deploy parameter.
+
+A user opens `/auth/login` to log in at the first issuer, or `/auth/login?idp=1` for the second one. API clients can send
+`Authorization: Bearer <JWT>`: the proxy picks the auth method by the `iss` claim.
+
 ## Consul Authentication Method
 
 To communicate with secured Consul (ACLs enabled) API each client service should log in to Consul via Consul

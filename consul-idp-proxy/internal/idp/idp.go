@@ -135,6 +135,9 @@ func New(ctx context.Context, o Options) (*Client, error) {
 	return c, nil
 }
 
+// Issuer returns the external issuer of the IdP.
+func (c *Client) Issuer() string { return c.o.Issuer }
+
 // NewPKCE returns a PKCE verifier.
 func NewPKCE() string {
 	b := make([]byte, 32)

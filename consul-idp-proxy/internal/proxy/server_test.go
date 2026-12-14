@@ -182,15 +182,16 @@ func (f *fakeIdP) sign(claims map[string]any) string {
 // ---------------------------------------------------------------- fake Consul
 
 type fakeConsul struct {
-	srv       *httptest.Server
-	logins    atomic.Int32
-	logouts   atomic.Int32
-	tokenTTL  atomic.Int64 // seconds
-	mu        sync.Mutex
-	lastToken string
-	lastHdr   http.Header
-	lastQuery url.Values
-	hits      int
+	srv        *httptest.Server
+	logins     atomic.Int32
+	logouts    atomic.Int32
+	lastMethod atomic.Value // auth method of the last login
+	tokenTTL   atomic.Int64 // seconds
+	mu         sync.Mutex
+	lastToken  string
+	lastHdr    http.Header
+	lastQuery  url.Values
+	hits       int
 }
 
 func newFakeConsul(t *testing.T) *fakeConsul {
@@ -201,7 +202,7 @@ func newFakeConsul(t *testing.T) *fakeConsul {
 		case "/v1/acl/login":
 			var body struct{ AuthMethod, BearerToken string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body.AuthMethod != "platform-idp" || body.BearerToken == "" {
+			if !strings.HasPrefix(body.AuthMethod, "platform-idp") || body.BearerToken == "" {
 				http.Error(w, "auth method not found", http.StatusForbidden)
 				return
 			}
@@ -209,6 +210,7 @@ func newFakeConsul(t *testing.T) *fakeConsul {
 				http.Error(w, "Permission denied", http.StatusForbidden)
 				return
 			}
+			f.lastMethod.Store(body.AuthMethod)
 			n := f.logins.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"AccessorID":     fmt.Sprintf("acc-%d", n),
@@ -279,7 +281,7 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		m(cfg)
 	}
 	provider, err := idp.New(context.Background(), idp.Options{
-		Issuer: cfg.OIDCIssuer, InternalURL: cfg.OIDCInternalURL, ClientID: cfg.OIDCClientID,
+		Issuer: cfg.Providers[0].Issuer, InternalURL: cfg.Providers[0].InternalURL, ClientID: cfg.Providers[0].ClientID,
 		Scopes: cfg.OIDCScopes, UsernameClaim: cfg.UsernameClaim, ClockSkew: cfg.ClockSkew,
 		RedirectURL: cfg.PublicPath("/auth/callback"),
 	})
@@ -288,8 +290,8 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 	}
 	sealer, _ := seal.New(cfg.CookieSecret)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cc := consul.New(cfg.ConsulAddr, cfg.ConsulAuthMethod, http.DefaultClient)
-	srv := New(cfg, provider, cc, sealer, http.DefaultTransport, log)
+	cc := consul.New(cfg.ConsulAddr, http.DefaultClient)
+	srv := New(cfg, []IdP{provider}, cc, sealer, http.DefaultTransport, log)
 	return &harness{t: t, idp: fi, consul: fc, cfg: cfg, srv: srv, handler: srv.Handler(), jar: map[string]*http.Cookie{}}
 }
 
@@ -638,5 +640,60 @@ func TestSafeReturnTo(t *testing.T) {
 		if got := safeReturnTo(in); got != want {
 			t.Errorf("safeReturnTo(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestSeveralIdPs(t *testing.T) {
+	fi2 := newFakeIdP(t)
+	h := newHarness(t)
+	p2, err := idp.New(context.Background(), idp.Options{
+		Issuer: fi2.issuer(), ClientID: clientID, RedirectURL: publicURL + "/auth/callback", ClockSkew: h.cfg.ClockSkew,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.idps = append(h.srv.idps, p2)
+	h.cfg.Providers = append(h.cfg.Providers, config.Provider{Issuer: fi2.issuer(), ClientID: clientID, AuthMethod: "platform-idp-1"})
+	handler := h.srv.Handler()
+
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+	if loc := get("/auth/login").Header().Get("Location"); !strings.HasPrefix(loc, h.idp.issuer()) {
+		t.Fatalf("default login goes to %q, want the first IdP", loc)
+	}
+	if loc := get("/auth/login?idp=1").Header().Get("Location"); !strings.HasPrefix(loc, fi2.issuer()) {
+		t.Fatalf("idp=1 goes to %q, want the second IdP", loc)
+	}
+	for _, bad := range []string{"2", "-1", "x"} {
+		if code := get("/auth/login?idp=" + bad).Code; code != http.StatusBadRequest {
+			t.Fatalf("idp=%s: status %d, want 400", bad, code)
+		}
+	}
+
+	jwt := fi2.sign(map[string]any{
+		"iss": fi2.issuer(), "sub": "s", "aud": "account", "preferred_username": "bob",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/kv/x", nil)
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("bearer of the second IdP: status %d, body %s", w.Code, w.Body)
+	}
+	if m, _ := h.consul.lastMethod.Load().(string); m != "platform-idp-1" {
+		t.Fatalf("auth method = %q, want platform-idp-1", m)
+	}
+
+	unknown := fi2.sign(map[string]any{"iss": "https://other.example.com/realms/x", "sub": "s", "exp": time.Now().Add(time.Hour).Unix()})
+	req = httptest.NewRequest(http.MethodGet, "/v1/kv/x", nil)
+	req.Header.Set("Authorization", "Bearer "+unknown)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown issuer: status %d, want 401", w.Code)
 	}
 }

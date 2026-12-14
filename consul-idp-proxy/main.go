@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,6 +53,10 @@ func run() error {
 		return err
 	}
 
+	if _, statErr := os.Stat(cfg.OIDCCAFile); cfg.OIDCCAFile != "" && errors.Is(statErr, os.ErrNotExist) {
+		log.Warn("the IdP CA file does not exist, the system trust store is used", "file", cfg.OIDCCAFile)
+		cfg.OIDCCAFile = ""
+	}
 	idpTransport, err := transport(cfg.OIDCCAFile, cfg.OIDCInsecureSkipVerify, 0)
 	if err != nil {
 		return fmt.Errorf("IdP TLS: %w", err)
@@ -59,46 +64,56 @@ func run() error {
 	if cfg.OIDCInsecureSkipVerify {
 		log.Warn("TLS verification towards the IdP is disabled (OIDC_INSECURE_SKIP_VERIFY)")
 	}
-	var provider *idp.Client
-	// The IdP may start later than the proxy: retry discovery for a while.
-	for attempt := 1; ; attempt++ {
-		provider, err = idp.New(ctx, idp.Options{
-			Issuer:        cfg.OIDCIssuer,
-			InternalURL:   cfg.OIDCInternalURL,
-			ClientID:      cfg.OIDCClientID,
-			ClientSecret:  cfg.OIDCClientSecret,
-			Scopes:        cfg.OIDCScopes,
-			Audiences:     cfg.OIDCAudiences,
-			UsernameClaim: cfg.UsernameClaim,
-			ClockSkew:     cfg.ClockSkew,
-			RedirectURL:   cfg.PublicPath("/auth/callback"),
-			HTTPClient:    &http.Client{Transport: idpTransport, Timeout: 30 * time.Second},
-		})
-		if err == nil {
-			break
+	var providers []proxy.IdP
+	for _, pc := range cfg.Providers {
+		if pc.ClientID == config.PlaceholderClientID {
+			log.Warn("OIDC client id is the placeholder: create this client in the IdP or set oidc.clientId", "issuer", pc.Issuer, "client_id", pc.ClientID)
 		}
-		if attempt == 30 || ctx.Err() != nil {
-			return fmt.Errorf("OIDC discovery: %w", err)
+		if strings.Contains(pc.Issuer, "${") {
+			log.Warn("OIDC issuer contains an unresolved variable", "issuer", pc.Issuer)
 		}
-		log.Warn("OIDC discovery failed, retrying", "error", err)
-		time.Sleep(2 * time.Second)
+		var provider *idp.Client
+		// The IdP may start later than the proxy: retry discovery for a while.
+		for attempt := 1; ; attempt++ {
+			provider, err = idp.New(ctx, idp.Options{
+				Issuer:        pc.Issuer,
+				InternalURL:   pc.InternalURL,
+				ClientID:      pc.ClientID,
+				ClientSecret:  cfg.OIDCClientSecret,
+				Scopes:        cfg.OIDCScopes,
+				Audiences:     cfg.OIDCAudiences,
+				UsernameClaim: cfg.UsernameClaim,
+				ClockSkew:     cfg.ClockSkew,
+				RedirectURL:   cfg.PublicPath("/auth/callback"),
+				HTTPClient:    &http.Client{Transport: idpTransport, Timeout: 30 * time.Second},
+			})
+			if err == nil {
+				break
+			}
+			if attempt == 30 || ctx.Err() != nil {
+				return fmt.Errorf("OIDC discovery of %s: %w", pc.Issuer, err)
+			}
+			log.Warn("OIDC discovery failed, retrying", "issuer", pc.Issuer, "error", err)
+			time.Sleep(2 * time.Second)
+		}
+		providers = append(providers, provider)
 	}
 
 	consulTransport, err := transport(cfg.ConsulCAFile, false, cfg.UpstreamTimeout)
 	if err != nil {
 		return fmt.Errorf("Consul TLS: %w", err)
 	}
-	cc := consul.New(cfg.ConsulAddr, cfg.ConsulAuthMethod, &http.Client{Transport: consulTransport, Timeout: 30 * time.Second})
+	cc := consul.New(cfg.ConsulAddr, &http.Client{Transport: consulTransport, Timeout: 30 * time.Second})
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           proxy.New(cfg, provider, cc, sealer, consulTransport, log).Handler(),
+		Handler:           proxy.New(cfg, providers, cc, sealer, consulTransport, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("listening", "addr", cfg.ListenAddr, "public_url", cfg.PublicURL.String(),
-			"consul", cfg.ConsulAddr.String(), "issuer", cfg.OIDCIssuer)
+			"consul", cfg.ConsulAddr.String(), "issuers", len(cfg.Providers))
 		errc <- srv.ListenAndServe()
 	}()
 	select {

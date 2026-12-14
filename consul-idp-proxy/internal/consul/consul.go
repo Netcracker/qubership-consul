@@ -32,19 +32,18 @@ var (
 
 // Client is a minimal Consul ACL client.
 type Client struct {
-	base       *url.URL
-	authMethod string
-	http       *http.Client
+	base *url.URL
+	http *http.Client
 }
 
-// New returns a client for the Consul address and JWT auth method.
-func New(base *url.URL, authMethod string, hc *http.Client) *Client {
-	return &Client{base: base, authMethod: authMethod, http: hc}
+// New returns a client for the Consul address.
+func New(base *url.URL, hc *http.Client) *Client {
+	return &Client{base: base, http: hc}
 }
 
 // Login exchanges an IdP JWT for a Consul token through the JWT auth method.
-func (c *Client) Login(ctx context.Context, jwt string, meta map[string]string) (*Token, error) {
-	body, _ := json.Marshal(map[string]any{"AuthMethod": c.authMethod, "BearerToken": jwt, "Meta": meta})
+func (c *Client) Login(ctx context.Context, authMethod, jwt string, meta map[string]string) (*Token, error) {
+	body, _ := json.Marshal(map[string]any{"AuthMethod": authMethod, "BearerToken": jwt, "Meta": meta})
 	resp, err := c.post(ctx, "/v1/acl/login", "", body)
 	if err != nil {
 		return nil, err

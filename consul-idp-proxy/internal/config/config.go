@@ -17,15 +17,14 @@ type Config struct {
 	// PublicURL is the external URL of the proxy as the browser sees it (no path).
 	PublicURL *url.URL
 
-	ConsulAddr       *url.URL
-	ConsulCAFile     string
+	ConsulAddr   *url.URL
+	ConsulCAFile string
+	// ConsulAuthMethod is the base name of the JWT auth methods, see AuthMethodName.
 	ConsulAuthMethod string
 
-	// OIDCIssuer is the external issuer; it must equal the iss claim of the IdP tokens.
-	OIDCIssuer string
-	// OIDCInternalURL is an optional in-cluster base URL of the same realm for server-side calls.
-	OIDCInternalURL  string
-	OIDCClientID     string
+	// Providers are the IdPs users can log in at. The first one is the default login target;
+	// /auth/login?idp=N picks another.
+	Providers        []Provider
 	OIDCClientSecret string
 	OIDCScopes       []string
 	// OIDCAudiences, when not empty, must intersect the aud claim.
@@ -52,6 +51,29 @@ type Config struct {
 	UpstreamTimeout time.Duration
 	LogLevel        string
 }
+
+// Provider is one IdP: an issuer and the client registered in it.
+type Provider struct {
+	// Issuer is the external issuer; it must equal the iss claim of the IdP tokens.
+	Issuer string
+	// InternalURL is an optional in-cluster base URL of the same realm for server-side calls.
+	InternalURL string
+	ClientID    string
+	// AuthMethod is the Consul JWT auth method that validates the tokens of this IdP.
+	AuthMethod string
+}
+
+// AuthMethodName is the Consul auth method of the IdP with the given index: the base name for the
+// first one, base-N for the others. The ACL Configurator and the chart use the same rule.
+func AuthMethodName(base string, index int) string {
+	if index == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s-%d", base, index)
+}
+
+// PlaceholderClientID is the default client id of the chart: the client must be created in the IdP.
+const PlaceholderClientID = "consul-ui"
 
 // Load reads the configuration. getenv is os.Getenv in production.
 func Load(getenv func(string) string) (*Config, error) {
@@ -120,9 +142,6 @@ func Load(getenv func(string) string) (*Config, error) {
 		ListenAddr:               get("LISTEN_ADDR", ":8080"),
 		ConsulCAFile:             get("CONSUL_CA_FILE", ""),
 		ConsulAuthMethod:         get("CONSUL_AUTH_METHOD", "platform-idp"),
-		OIDCIssuer:               strings.TrimSuffix(required("OIDC_ISSUER"), "/"),
-		OIDCInternalURL:          strings.TrimSuffix(get("OIDC_INTERNAL_URL", ""), "/"),
-		OIDCClientID:             required("OIDC_CLIENT_ID"),
 		OIDCClientSecret:         secret("OIDC_CLIENT_SECRET"),
 		OIDCScopes:               splitList(get("OIDC_SCOPES", "openid profile email")),
 		OIDCAudiences:            splitList(get("OIDC_AUDIENCES", "")),
@@ -136,13 +155,36 @@ func Load(getenv func(string) string) (*Config, error) {
 		UpstreamTimeout:          duration("UPSTREAM_TIMEOUT", 11*time.Minute),
 		LogLevel:                 strings.ToLower(get("LOG_LEVEL", "info")),
 	}
+	issuers := splitList(first(get("OIDC_ISSUERS", ""), get("OIDC_ISSUER", "")))
+	clients := splitList(first(get("OIDC_CLIENT_IDS", ""), get("OIDC_CLIENT_ID", "")))
+	internals := strings.Split(first(get("OIDC_INTERNAL_URLS", ""), get("OIDC_INTERNAL_URL", "")), ",")
+	switch {
+	case len(issuers) == 0:
+		errs = append(errs, errors.New("OIDC_ISSUERS is required"))
+	case len(clients) != len(issuers):
+		errs = append(errs, fmt.Errorf("OIDC_CLIENT_IDS must list one client per issuer: %d issuers, %d clients", len(issuers), len(clients)))
+	case len(internals) > len(issuers):
+		errs = append(errs, errors.New("OIDC_INTERNAL_URLS has more entries than OIDC_ISSUERS"))
+	default:
+		for i, iss := range issuers {
+			p := Provider{
+				Issuer:     strings.TrimSuffix(iss, "/"),
+				ClientID:   clients[i],
+				AuthMethod: AuthMethodName(cfg.ConsulAuthMethod, i),
+			}
+			if i < len(internals) {
+				p.InternalURL = strings.TrimSuffix(strings.TrimSpace(internals[i]), "/")
+			}
+			absURL("OIDC_ISSUERS", p.Issuer)
+			absURL("OIDC_INTERNAL_URLS", p.InternalURL)
+			cfg.Providers = append(cfg.Providers, p)
+		}
+	}
 	cfg.PublicURL = absURL("PUBLIC_URL", required("PUBLIC_URL"))
 	if cfg.PublicURL != nil && strings.Trim(cfg.PublicURL.Path, "/") != "" {
 		errs = append(errs, fmt.Errorf("PUBLIC_URL must not contain a path, got %q", cfg.PublicURL.Path))
 	}
 	cfg.ConsulAddr = absURL("CONSUL_ADDR", get("CONSUL_ADDR", "http://localhost:8500"))
-	absURL("OIDC_ISSUER", cfg.OIDCIssuer)
-	absURL("OIDC_INTERNAL_URL", cfg.OIDCInternalURL)
 
 	if s := secret("COOKIE_SECRET"); s != "" {
 		if len(s) < 32 {
@@ -172,4 +214,11 @@ func (c *Config) PublicPath(p string) string {
 
 func splitList(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
+func first(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

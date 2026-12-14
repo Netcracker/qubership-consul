@@ -8,21 +8,21 @@ import (
 	consulApi "github.com/hashicorp/consul/api"
 )
 
+const idpMethodsJSON = `[{"name":"platform-idp","jwksUrl":"https://idp.example/realms/master/protocol/openid-connect/certs",` +
+	`"issuer":"https://idp.example/realms/master","audiences":["consul-ui"]}]`
+
 func setupIdpEnv(t *testing.T) {
-	t.Setenv("IDP_AUTH_METHOD_NAME", "platform-idp")
-	t.Setenv("IDP_JWKS_URL", "https://idp.example/realms/master/protocol/openid-connect/certs")
-	t.Setenv("IDP_BOUND_ISSUER", "https://idp.example/realms/master")
-	t.Setenv("IDP_BOUND_AUDIENCES", "consul-ui")
+	t.Setenv("IDP_AUTH_METHODS", idpMethodsJSON)
 	t.Setenv("IDP_USERNAME_CLAIM", "")
 	t.Setenv("IDP_JWKS_CA_CERT", "")
 }
 
-func TestEnsureIdpAuthMethod_NotConfigured_DoesNothing(t *testing.T) {
-	t.Setenv("IDP_AUTH_METHOD_NAME", "")
+func TestEnsureIdpAuthMethods_NotConfigured_DoesNothing(t *testing.T) {
+	t.Setenv("IDP_AUTH_METHODS", "")
 	mock := &mockACLClient{authMethodReadFunc: noAuthMethod}
 	useACLClient(t, mock)
 
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(mock.authMethodCreated) != 0 || len(mock.authMethodUpdated) != 0 {
@@ -30,13 +30,13 @@ func TestEnsureIdpAuthMethod_NotConfigured_DoesNothing(t *testing.T) {
 	}
 }
 
-func TestEnsureIdpAuthMethod_Create(t *testing.T) {
+func TestEnsureIdpAuthMethods_Create(t *testing.T) {
 	setupIdpEnv(t)
 	t.Setenv("IDP_JWKS_CA_CERT", "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n")
 	mock := &mockACLClient{authMethodReadFunc: noAuthMethod}
 	useACLClient(t, mock)
 
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(mock.authMethodCreated) != 1 || len(mock.authMethodUpdated) != 0 {
@@ -60,14 +60,14 @@ func TestEnsureIdpAuthMethod_Create(t *testing.T) {
 	}
 }
 
-func TestEnsureIdpAuthMethod_CustomUsernameClaim_NoCA_NoAudiences(t *testing.T) {
+func TestEnsureIdpAuthMethods_CustomUsernameClaim_NoCA_NoAudiences(t *testing.T) {
 	setupIdpEnv(t)
 	t.Setenv("IDP_USERNAME_CLAIM", "email")
-	t.Setenv("IDP_BOUND_AUDIENCES", "")
+	t.Setenv("IDP_AUTH_METHODS", `[{"name":"platform-idp","jwksUrl":"https://idp.example/certs","issuer":"https://idp.example"}]`)
 	mock := &mockACLClient{authMethodReadFunc: noAuthMethod}
 	useACLClient(t, mock)
 
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	cfg := mock.authMethodCreated[0].Config
@@ -82,11 +82,11 @@ func TestEnsureIdpAuthMethod_CustomUsernameClaim_NoCA_NoAudiences(t *testing.T) 
 	}
 }
 
-func TestEnsureIdpAuthMethod_Unchanged_NoUpdate(t *testing.T) {
+func TestEnsureIdpAuthMethods_Unchanged_NoUpdate(t *testing.T) {
 	setupIdpEnv(t)
 	first := &mockACLClient{authMethodReadFunc: noAuthMethod}
 	useACLClient(t, first)
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	stored := consulStoredMethod(t, first.authMethodCreated[0])
@@ -97,7 +97,7 @@ func TestEnsureIdpAuthMethod_Unchanged_NoUpdate(t *testing.T) {
 		},
 	}
 	useACLClient(t, mock)
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(mock.authMethodUpdated) != 0 || len(mock.authMethodCreated) != 0 {
@@ -105,7 +105,7 @@ func TestEnsureIdpAuthMethod_Unchanged_NoUpdate(t *testing.T) {
 	}
 }
 
-func TestEnsureIdpAuthMethod_Changed_Updated(t *testing.T) {
+func TestEnsureIdpAuthMethods_Changed_Updated(t *testing.T) {
 	setupIdpEnv(t)
 	stored := &consulApi.ACLAuthMethod{
 		Name:        "platform-idp",
@@ -124,7 +124,7 @@ func TestEnsureIdpAuthMethod_Changed_Updated(t *testing.T) {
 	}
 	useACLClient(t, mock)
 
-	if err := EnsureIdpAuthMethod(); err != nil {
+	if err := EnsureIdpAuthMethods(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(mock.authMethodUpdated) != 1 {
@@ -135,16 +135,46 @@ func TestEnsureIdpAuthMethod_Changed_Updated(t *testing.T) {
 	}
 }
 
-func TestEnsureIdpAuthMethod_MissingSettings_Error(t *testing.T) {
+func TestEnsureIdpAuthMethods_MissingSettings_Error(t *testing.T) {
 	setupIdpEnv(t)
-	t.Setenv("IDP_JWKS_URL", "")
+	t.Setenv("IDP_AUTH_METHODS", `[{"name":"platform-idp","jwksUrl":"","issuer":"https://idp.example"}]`)
 	mock := &mockACLClient{authMethodReadFunc: noAuthMethod}
 	useACLClient(t, mock)
 
-	if err := EnsureIdpAuthMethod(); err == nil {
+	if err := EnsureIdpAuthMethods(); err == nil {
 		t.Fatal("expected an error for a missing JWKS URL")
 	}
 	if len(mock.authMethodCreated) != 0 {
 		t.Error("the method must not be written with incomplete settings")
+	}
+}
+
+func TestEnsureIdpAuthMethods_SeveralIssuers(t *testing.T) {
+	t.Setenv("IDP_USERNAME_CLAIM", "")
+	t.Setenv("IDP_JWKS_CA_CERT", "")
+	t.Setenv("IDP_AUTH_METHODS", `[`+
+		`{"name":"platform-idp","jwksUrl":"https://a.example/certs","issuer":"https://a.example/realms/x","audiences":["ui-a"]},`+
+		`{"name":"platform-idp-1","jwksUrl":"https://b.example/certs","issuer":"https://b.example/realms/y","audiences":["ui-b"]}]`)
+	mock := &mockACLClient{authMethodReadFunc: noAuthMethod}
+	useACLClient(t, mock)
+
+	if err := EnsureIdpAuthMethods(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(mock.authMethodCreated) != 2 {
+		t.Fatalf("expected two methods, got %d", len(mock.authMethodCreated))
+	}
+	second := mock.authMethodCreated[1]
+	if second.Name != "platform-idp-1" || second.Config["BoundIssuer"] != "https://b.example/realms/y" ||
+		!reflect.DeepEqual(second.Config["BoundAudiences"], []string{"ui-b"}) {
+		t.Errorf("unexpected second method %+v", second)
+	}
+}
+
+func TestEnsureIdpAuthMethods_InvalidJSON_Error(t *testing.T) {
+	t.Setenv("IDP_AUTH_METHODS", "not json")
+	useACLClient(t, &mockACLClient{authMethodReadFunc: noAuthMethod})
+	if err := EnsureIdpAuthMethods(); err == nil {
+		t.Fatal("expected an error")
 	}
 }

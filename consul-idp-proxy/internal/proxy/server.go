@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,11 +54,12 @@ type IdP interface {
 	Refresh(ctx context.Context, refreshToken string) (*idp.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
 	Verify(ctx context.Context, raw string) (*idp.Identity, error)
+	Issuer() string
 }
 
 // Consul is the part of the Consul client the proxy uses.
 type Consul interface {
-	Login(ctx context.Context, jwt string, meta map[string]string) (*consul.Token, error)
+	Login(ctx context.Context, authMethod, jwt string, meta map[string]string) (*consul.Token, error)
 	Logout(ctx context.Context, secretID string) error
 }
 
@@ -66,6 +68,7 @@ type sessionData struct {
 	Subject    string `json:"sub"`
 	Username   string `json:"usr"`
 	SID        string `json:"sid,omitempty"`
+	IDP        int    `json:"ix,omitempty"` // index of the IdP in the configured list
 	RefreshExp int64  `json:"rx,omitempty"` // 0: the IdP did not report it
 	CreatedAt  int64  `json:"ca"`
 }
@@ -84,6 +87,7 @@ type loginData struct {
 	State    string `json:"s"`
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r"`
+	IDP      int    `json:"i,omitempty"`
 }
 
 type cookieAuthCtx struct{}
@@ -91,7 +95,7 @@ type cookieAuthCtx struct{}
 // Server is the proxy HTTP server.
 type Server struct {
 	cfg    *config.Config
-	idp    IdP
+	idps   []IdP
 	consul Consul
 	seal   *seal.Sealer
 	proxy  *httputil.ReverseProxy
@@ -100,8 +104,8 @@ type Server struct {
 }
 
 // New builds the server. transport is used for requests to Consul.
-func New(cfg *config.Config, p IdP, c Consul, s *seal.Sealer, transport http.RoundTripper, log *slog.Logger) *Server {
-	srv := &Server{cfg: cfg, idp: p, consul: c, seal: s, log: log, now: time.Now}
+func New(cfg *config.Config, idps []IdP, c Consul, s *seal.Sealer, transport http.RoundTripper, log *slog.Logger) *Server {
+	srv := &Server{cfg: cfg, idps: idps, consul: c, seal: s, log: log, now: time.Now}
 	upstream := cfg.ConsulAddr
 	srv.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -137,13 +141,22 @@ func (s *Server) Handler() http.Handler {
 // ---------------------------------------------------------------- login / logout
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	ld := loginData{State: randomString(), Verifier: idp.NewPKCE(), ReturnTo: safeReturnTo(r.URL.Query().Get("return_to"))}
+	ix := 0
+	if raw := r.URL.Query().Get("idp"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n >= len(s.idps) {
+			writeHTML(w, http.StatusBadRequest, "Unknown identity provider.", true)
+			return
+		}
+		ix = n
+	}
+	ld := loginData{State: randomString(), Verifier: idp.NewPKCE(), ReturnTo: safeReturnTo(r.URL.Query().Get("return_to")), IDP: ix}
 	if err := s.setCookie(w, cookieLogin, "/auth/callback", ld, s.now().Add(loginTTL)); err != nil {
 		s.log.Error("cannot seal login cookie", "error", err)
 		writeError(w, http.StatusInternalServerError, "cannot start the login")
 		return
 	}
-	http.Redirect(w, r, s.idp.AuthCodeURL(ld.State, ld.Verifier), http.StatusFound)
+	http.Redirect(w, r, s.idps[ix].AuthCodeURL(ld.State, ld.Verifier), http.StatusFound)
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -161,19 +174,23 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if ld.IDP < 0 || ld.IDP >= len(s.idps) {
+		writeHTML(w, http.StatusBadRequest, "Login state is missing or expired.", true)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
 	defer cancel()
-	tokens, err := s.idp.Exchange(ctx, q.Get("code"), ld.Verifier)
+	tokens, err := s.idps[ld.IDP].Exchange(ctx, q.Get("code"), ld.Verifier)
 	if err != nil {
 		s.log.Warn("code exchange failed", "error", err)
 		writeHTML(w, http.StatusUnauthorized, "Login failed: the IdP did not issue tokens.", true)
 		return
 	}
 	// The IdP session is created now; the diagram step "/consul/login" follows.
-	sess := sessionData{CreatedAt: s.now().Unix()}
+	sess := sessionData{CreatedAt: s.now().Unix(), IDP: ld.IDP}
 	tok, err := s.establish(ctx, w, &sess, tokens)
 	if err != nil {
-		s.writeEstablishError(w, r, err, tokens.RefreshToken, sess.Username)
+		s.writeEstablishError(w, r, err, sess.IDP, tokens.RefreshToken, sess.Username)
 		return
 	}
 	s.log.Info("user logged in", "username", sess.Username, "subject", sess.Subject, "accessor", tok.AccessorID)
@@ -196,7 +213,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	s.revokeConsulToken(ctx, r)
 	var rd refreshData
 	if s.readCookie(r, cookieRefresh, &rd) {
-		if err := s.idp.Logout(ctx, rd.Token); err != nil {
+		if err := s.provider(sess.IDP).Logout(ctx, rd.Token); err != nil {
 			s.log.Warn("IdP logout failed", "error", err)
 		}
 	}
@@ -276,7 +293,7 @@ func (s *Server) ensure(w http.ResponseWriter, r *http.Request) state {
 	// Get a new JWT by the refresh token, then /consul/login.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), callTimeout)
 	defer cancel()
-	tokens, err := s.idp.Refresh(ctx, rd.Token)
+	tokens, err := s.provider(sess.IDP).Refresh(ctx, rd.Token)
 	if err == nil {
 		if tokens.RefreshToken == "" {
 			tokens.RefreshToken = rd.Token // the IdP does not rotate refresh tokens
@@ -312,7 +329,7 @@ func (s *Server) ensure(w http.ResponseWriter, r *http.Request) state {
 // establish validates the IdP access token, logs in to Consul with it and writes the session,
 // refresh token and Consul token cookies. sess is updated in place.
 func (s *Server) establish(ctx context.Context, w http.ResponseWriter, sess *sessionData, tokens *idp.Tokens) (tokenData, error) {
-	id, err := s.idp.Verify(ctx, tokens.AccessToken)
+	id, err := s.provider(sess.IDP).Verify(ctx, tokens.AccessToken)
 	if err != nil {
 		return tokenData{}, err
 	}
@@ -327,7 +344,7 @@ func (s *Server) establish(ctx context.Context, w http.ResponseWriter, sess *ses
 		return tokenData{}, errors.New("the IdP did not issue a refresh token")
 	}
 
-	ct, err := s.consul.Login(ctx, tokens.AccessToken, map[string]string{
+	ct, err := s.consul.Login(ctx, s.authMethod(sess.IDP), tokens.AccessToken, map[string]string{
 		"source": "consul-idp-proxy", "username": id.Username,
 	})
 	if err != nil {
@@ -356,7 +373,7 @@ func (s *Server) establish(ctx context.Context, w http.ResponseWriter, sess *ses
 	return tok, nil
 }
 
-func (s *Server) writeEstablishError(w http.ResponseWriter, r *http.Request, err error, refreshToken, username string) {
+func (s *Server) writeEstablishError(w http.ResponseWriter, r *http.Request, err error, ix int, refreshToken, username string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), callTimeout)
 	defer cancel()
 	s.clearSession(w)
@@ -364,7 +381,7 @@ func (s *Server) writeEstablishError(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, consul.ErrLoginDenied):
 		s.log.Info("consul login denied", "username", username, "error", err)
 		// End the IdP session, so the user can log in as somebody else.
-		_ = s.idp.Logout(ctx, refreshToken)
+		_ = s.provider(ix).Logout(ctx, refreshToken)
 		writeHTML(w, http.StatusForbidden, fmt.Sprintf("No Consul role is mapped to the user %q.", username), true)
 	case errors.Is(err, idp.ErrInvalidToken):
 		s.log.Warn("access token from the IdP failed validation", "error", err)
@@ -433,14 +450,20 @@ func (s *Server) proxyBearer(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, "invalid_request", "a Bearer token is required")
 		return
 	}
-	id, err := s.idp.Verify(r.Context(), raw)
+	ix := s.idpByIssuer(raw)
+	if ix < 0 {
+		s.log.Info("bearer token rejected", "error", "unknown issuer")
+		unauthorized(w, "invalid_token", "the access token is invalid or expired")
+		return
+	}
+	id, err := s.idps[ix].Verify(r.Context(), raw)
 	if err != nil {
 		s.log.Info("bearer token rejected", "error", err)
 		unauthorized(w, "invalid_token", "the access token is invalid or expired")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
-	ct, err := s.consul.Login(ctx, raw, map[string]string{"source": "consul-idp-proxy", "username": id.Username})
+	ct, err := s.consul.Login(ctx, s.authMethod(ix), raw, map[string]string{"source": "consul-idp-proxy", "username": id.Username})
 	cancel()
 	if err != nil {
 		if errors.Is(err, consul.ErrLoginDenied) {
@@ -459,6 +482,46 @@ func (s *Server) proxyBearer(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	s.forward(w, r, ct.SecretID)
+}
+
+// provider returns the IdP of a session; an index outside the list (the configuration changed
+// since the cookie was issued) falls back to the first one, whose tokens then fail validation.
+func (s *Server) provider(ix int) IdP {
+	if ix < 0 || ix >= len(s.idps) {
+		ix = 0
+	}
+	return s.idps[ix]
+}
+
+func (s *Server) authMethod(ix int) string {
+	if ix < 0 || ix >= len(s.cfg.Providers) {
+		ix = 0
+	}
+	return s.cfg.Providers[ix].AuthMethod
+}
+
+// idpByIssuer picks the IdP by the unverified iss claim of a JWT; the signature is checked by Verify.
+func (s *Server) idpByIssuer(raw string) int {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return -1
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return -1
+	}
+	var c struct {
+		Iss string `json:"iss"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return -1
+	}
+	for i, p := range s.idps {
+		if p.Issuer() == strings.TrimSuffix(c.Iss, "/") {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, secretID string) {

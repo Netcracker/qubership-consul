@@ -4254,7 +4254,7 @@
                         "boolean",
                         "string"
                     ],
-                    "default": false,
+                    "default": true,
                     "$id": "#/properties/idpProxy/properties/enabled",
                     "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
                     "title": "The idpProxy.enabled schema",
@@ -4279,31 +4279,53 @@
                     "default": "",
                     "$id": "#/properties/idpProxy/properties/publicUrl",
                     "title": "The idpProxy.publicUrl schema",
-                    "description": "External URL of the Consul UI without a path, the same host as in ui.ingress.hosts. Required when idpProxy is enabled"
+                    "description": "External URL of the Consul UI without a path. Empty: https://<the first host of ui.ingress.hosts>"
                 },
                 "oidc": {
                     "type": "object",
                     "properties": {
                         "issuer": {
-                            "type": "string",
-                            "default": "",
+                            "type": [
+                                "array",
+                                "string"
+                            ],
+                            "default": [
+                                "https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"
+                            ],
                             "$id": "#/properties/idpProxy/properties/oidc/properties/issuer",
                             "title": "The idpProxy.oidc.issuer schema",
-                            "description": "External OIDC issuer of the IdP realm, exactly as in the iss claim of its tokens. Required when idpProxy is enabled"
+                            "description": "External OIDC issuers, exactly as in the iss claim of the tokens. One Consul auth method is created per issuer",
+                            "items": {
+                                "type": "string"
+                            }
                         },
                         "clientId": {
-                            "type": "string",
-                            "default": "",
+                            "type": [
+                                "array",
+                                "string"
+                            ],
+                            "default": [
+                                "consul-ui"
+                            ],
                             "$id": "#/properties/idpProxy/properties/oidc/properties/clientId",
                             "title": "The idpProxy.oidc.clientId schema",
-                            "description": "Public OIDC client of the proxy in the IdP. Required when idpProxy is enabled"
+                            "description": "Public OIDC clients, one per issuer in the same order: clientId[i] must exist in issuer[i]. consul-ui is a placeholder",
+                            "items": {
+                                "type": "string"
+                            }
                         },
                         "internalUrl": {
-                            "type": "string",
-                            "default": "",
+                            "type": [
+                                "array",
+                                "string"
+                            ],
+                            "default": [],
                             "$id": "#/properties/idpProxy/properties/oidc/properties/internalUrl",
                             "title": "The idpProxy.oidc.internalUrl schema",
-                            "description": "Optional in-cluster base URL of the same realm for server-side calls to the IdP"
+                            "description": "Optional in-cluster base URLs of the realms for server-side calls to the IdPs, in the order of the issuers",
+                            "items": {
+                                "type": "string"
+                            }
                         },
                         "audiences": {
                             "type": "array",
@@ -4325,20 +4347,6 @@
                             "$id": "#/properties/idpProxy/properties/oidc/properties/usernameClaim",
                             "title": "The idpProxy.oidc.usernameClaim schema",
                             "description": "Token claim with the user name shown in logs and in the session. Empty: preferred_username"
-                        },
-                        "caSecret": {
-                            "type": "string",
-                            "default": "",
-                            "$id": "#/properties/idpProxy/properties/oidc/properties/caSecret",
-                            "title": "The idpProxy.oidc.caSecret schema",
-                            "description": "Name of a Secret with the CA certificate of the IdP"
-                        },
-                        "caSecretKey": {
-                            "type": "string",
-                            "default": "",
-                            "$id": "#/properties/idpProxy/properties/oidc/properties/caSecretKey",
-                            "title": "The idpProxy.oidc.caSecretKey schema",
-                            "description": "Key of the CA certificate in caSecret. Empty: ca.crt"
                         },
                         "insecureSkipVerify": {
                             "type": [
@@ -4396,56 +4404,22 @@
                             "description": "Name of the Consul JWT auth method used for /v1/acl/login. It is created by the Consul ACL Configurator operator"
                         },
                         "jwksUrl": {
-                            "type": "string",
-                            "default": "",
+                            "type": [
+                                "array",
+                                "string"
+                            ],
+                            "default": [],
                             "$id": "#/properties/idpProxy/properties/consul/properties/jwksUrl",
                             "title": "The idpProxy.consul.jwksUrl schema",
-                            "description": "JWKS URL of the IdP used by Consul to verify the tokens. Empty: <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs"
+                            "description": "JWKS URLs of the IdPs used by Consul, in the order of the issuers. Empty: <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     },
                     "$id": "#/properties/idpProxy/properties/consul",
                     "title": "The idpProxy.consul schema",
                     "description": "idpProxy.consul parameters"
-                },
-                "acl": {
-                    "type": "object",
-                    "properties": {
-                        "idpRoles": {
-                            "type": "object",
-                            "properties": {
-                                "read": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    },
-                                    "default": [
-                                        "consul-read"
-                                    ],
-                                    "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles/properties/read",
-                                    "title": "The idpProxy.acl.idpRoles.read schema",
-                                    "description": "IdP roles with read access to the key-value store (Consul role idp-read, policy key_prefix \"\" read). Empty: the level is not created"
-                                },
-                                "admin": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    },
-                                    "default": [
-                                        "consul-admin"
-                                    ],
-                                    "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles/properties/admin",
-                                    "title": "The idpProxy.acl.idpRoles.admin schema",
-                                    "description": "IdP roles with full access (Consul role idp-admin, policy global-management). Empty: the level is not created"
-                                }
-                            },
-                            "$id": "#/properties/idpProxy/properties/acl/properties/idpRoles",
-                            "title": "The idpProxy.acl.idpRoles schema",
-                            "description": "IdP roles by access level"
-                        }
-                    },
-                    "$id": "#/properties/idpProxy/properties/acl",
-                    "title": "The idpProxy.acl schema",
-                    "description": "Access of the IdP users to Consul"
                 },
                 "cookieSecret": {
                     "type": "object",

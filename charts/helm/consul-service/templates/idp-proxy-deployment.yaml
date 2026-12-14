@@ -1,4 +1,4 @@
-{{- if (default dict .Values.idpProxy).enabled }}
+{{- if include "consul.idpProxy.enabled" . }}
 {{- $p := .Values.idpProxy }}
 {{- $name := printf "%s-idp-proxy" (include "consul.fullname" .) }}
 {{- $tlsOnly := and .Values.global.tls.enabled .Values.global.tls.httpsOnly }}
@@ -98,14 +98,20 @@ spec:
             - name: LISTEN_ADDR
               value: ":8080"
             - name: PUBLIC_URL
-              value: {{ required "idpProxy.publicUrl is required when idpProxy.enabled is true" $p.publicUrl | quote }}
-            - name: OIDC_ISSUER
-              value: {{ required "idpProxy.oidc.issuer is required when idpProxy.enabled is true" $p.oidc.issuer | quote }}
-            - name: OIDC_CLIENT_ID
-              value: {{ required "idpProxy.oidc.clientId is required when idpProxy.enabled is true" $p.oidc.clientId | quote }}
-            {{- if $p.oidc.internalUrl }}
-            - name: OIDC_INTERNAL_URL
-              value: {{ $p.oidc.internalUrl | quote }}
+              value: {{ include "consul.idpProxy.publicUrl" . | quote }}
+            {{- $issuers := include "consul.idpProxy.asList" $p.oidc.issuer | fromJsonArray }}
+            {{- $clients := include "consul.idpProxy.asList" $p.oidc.clientId | fromJsonArray }}
+            {{- $internals := include "consul.idpProxy.asList" $p.oidc.internalUrl | fromJsonArray }}
+            {{- if not $issuers }}{{ fail "idpProxy.oidc.issuer must list at least one issuer" }}{{ end }}
+            {{- if ne (len $issuers) (len $clients) }}{{ fail "idpProxy.oidc.clientId must list one client per issuer of idpProxy.oidc.issuer" }}{{ end }}
+            {{- if gt (len $internals) (len $issuers) }}{{ fail "idpProxy.oidc.internalUrl lists more URLs than idpProxy.oidc.issuer" }}{{ end }}
+            - name: OIDC_ISSUERS
+              value: {{ join "," $issuers | quote }}
+            - name: OIDC_CLIENT_IDS
+              value: {{ join "," $clients | quote }}
+            {{- if $internals }}
+            - name: OIDC_INTERNAL_URLS
+              value: {{ join "," $internals | quote }}
             {{- end }}
             {{- if $p.oidc.audiences }}
             - name: OIDC_AUDIENCES
@@ -119,10 +125,8 @@ spec:
             - name: USERNAME_CLAIM
               value: {{ $p.oidc.usernameClaim | quote }}
             {{- end }}
-            {{- if $p.oidc.caSecret }}
             - name: OIDC_CA_FILE
-              value: /etc/idp-proxy/oidc-ca/{{ default "ca.crt" $p.oidc.caSecretKey }}
-            {{- end }}
+              value: /etc/idp-proxy/oidc-ca/ca.crt
             {{- if $p.oidc.insecureSkipVerify }}
             - name: OIDC_INSECURE_SKIP_VERIFY
               value: "true"
@@ -189,11 +193,9 @@ spec:
               mountPath: /etc/idp-proxy/consul-ca
               readOnly: true
             {{- end }}
-            {{- if $p.oidc.caSecret }}
             - name: oidc-ca
               mountPath: /etc/idp-proxy/oidc-ca
               readOnly: true
-            {{- end }}
       volumes:
         {{- include "consul.tmpVolume" "10Mi" | nindent 8 }}
         {{- if $tlsOnly }}
@@ -204,9 +206,9 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
-        {{- if $p.oidc.caSecret }}
+        {{- /* The CA of the IdP comes from the platform Secret; the pod starts without it too. */}}
         - name: oidc-ca
           secret:
-            secretName: {{ $p.oidc.caSecret }}
-        {{- end }}
+            secretName: {{ include "consul.idpProxy.caSecret" . }}
+            optional: true
 {{- end }}

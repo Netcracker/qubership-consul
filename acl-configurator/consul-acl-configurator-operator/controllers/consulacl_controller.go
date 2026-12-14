@@ -1391,65 +1391,90 @@ const (
 	idpRolesClaim = "/realm_access/roles"
 )
 
-// idpAuthMethodFromEnv builds the JWT auth method of the platform IdP (the users of the Consul UI log in with it
-// through consul-idp-proxy). It returns nil when IDP_AUTH_METHOD_NAME is not set: the method is not managed then.
-func idpAuthMethodFromEnv() (*consulApi.ACLAuthMethod, error) {
-	name := strings.TrimSpace(os.Getenv("IDP_AUTH_METHOD_NAME"))
-	if name == "" {
+// idpIssuerSetting is one entry of IDP_AUTH_METHODS: the settings of the auth method of one IdP.
+type idpIssuerSetting struct {
+	Name      string   `json:"name"`
+	JWKSURL   string   `json:"jwksUrl"`
+	Issuer    string   `json:"issuer"`
+	Audiences []string `json:"audiences"`
+}
+
+// idpAuthMethodsFromEnv builds the JWT auth methods of the platform IdPs (the users of the Consul UI log in with
+// them through consul-idp-proxy), one per issuer. IDP_AUTH_METHODS is a JSON list of idpIssuerSetting; the username
+// claim (IDP_USERNAME_CLAIM) and the CA of the JWKS endpoints (IDP_JWKS_CA_CERT) are shared. It returns nothing
+// when IDP_AUTH_METHODS is not set: the methods are not managed then.
+func idpAuthMethodsFromEnv() ([]*consulApi.ACLAuthMethod, error) {
+	raw := strings.TrimSpace(os.Getenv("IDP_AUTH_METHODS"))
+	if raw == "" {
 		return nil, nil
 	}
-	jwksURL := strings.TrimSpace(os.Getenv("IDP_JWKS_URL"))
-	issuer := strings.TrimSpace(os.Getenv("IDP_BOUND_ISSUER"))
-	if jwksURL == "" || issuer == "" {
-		return nil, fmt.Errorf("IDP_JWKS_URL and IDP_BOUND_ISSUER are required to manage the auth method %q", name)
+	var settings []idpIssuerSetting
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		return nil, fmt.Errorf("IDP_AUTH_METHODS is not a valid JSON list: %w", err)
 	}
 	usernameClaim := strings.TrimSpace(os.Getenv("IDP_USERNAME_CLAIM"))
 	if usernameClaim == "" {
 		usernameClaim = idpDefaultUsernameClaim
 	}
-	config := map[string]interface{}{
-		"JWKSURL":           jwksURL,
-		"BoundIssuer":       issuer,
-		"JWTSupportedAlgs":  []string{"RS256"},
-		"ClaimMappings":     map[string]string{usernameClaim: "username"},
-		"ListClaimMappings": map[string]string{idpRolesClaim: "roles"},
+	caCert := strings.TrimSpace(os.Getenv("IDP_JWKS_CA_CERT"))
+	methods := make([]*consulApi.ACLAuthMethod, 0, len(settings))
+	for i, st := range settings {
+		name, jwksURL, issuer := strings.TrimSpace(st.Name), strings.TrimSpace(st.JWKSURL), strings.TrimSpace(st.Issuer)
+		if name == "" || jwksURL == "" || issuer == "" {
+			return nil, fmt.Errorf("IDP_AUTH_METHODS[%d]: name, jwksUrl and issuer are required", i)
+		}
+		config := map[string]interface{}{
+			"JWKSURL":           jwksURL,
+			"BoundIssuer":       issuer,
+			"JWTSupportedAlgs":  []string{"RS256"},
+			"ClaimMappings":     map[string]string{usernameClaim: "username"},
+			"ListClaimMappings": map[string]string{idpRolesClaim: "roles"},
+		}
+		if len(st.Audiences) > 0 {
+			config["BoundAudiences"] = st.Audiences
+		}
+		if caCert != "" {
+			config["JWKSCACert"] = caCert
+		}
+		methods = append(methods, &consulApi.ACLAuthMethod{
+			Name:        name,
+			Type:        "jwt",
+			Description: "Auth method of the platform IdP for the Consul UI users",
+			MaxTokenTTL: idpTokenTTL,
+			Config:      config,
+		})
 	}
-	if audiences := splitList(os.Getenv("IDP_BOUND_AUDIENCES")); len(audiences) > 0 {
-		config["BoundAudiences"] = audiences
-	}
-	if caCert := strings.TrimSpace(os.Getenv("IDP_JWKS_CA_CERT")); caCert != "" {
-		config["JWKSCACert"] = caCert
-	}
-	return &consulApi.ACLAuthMethod{
-		Name:        name,
-		Type:        "jwt",
-		Description: "Auth method of the platform IdP for the Consul UI users",
-		MaxTokenTTL: idpTokenTTL,
-		Config:      config,
-	}, nil
+	return methods, nil
 }
 
-// EnsureIdpAuthMethod creates or updates the auth method of the platform IdP in Consul. It does nothing when
-// the method is not configured (IDP_AUTH_METHOD_NAME is empty).
-func EnsureIdpAuthMethod() error {
-	am, err := idpAuthMethodFromEnv()
-	if err != nil || am == nil {
+// EnsureIdpAuthMethods creates or updates the auth methods of the platform IdPs in Consul. It does nothing when
+// the methods are not configured (IDP_AUTH_METHODS is empty).
+func EnsureIdpAuthMethods() error {
+	methods, err := idpAuthMethodsFromEnv()
+	if err != nil {
 		return err
 	}
-	existing, _, err := aclClient.AuthMethodRead(am.Name, &consulApi.QueryOptions{})
-	if err != nil {
-		return fmt.Errorf("error reading auth method %q: %w", am.Name, err)
+	var errs []error
+	for _, am := range methods {
+		existing, _, err := aclClient.AuthMethodRead(am.Name, &consulApi.QueryOptions{})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("error reading auth method %q: %w", am.Name, err))
+			continue
+		}
+		if err := applyAuthMethod(existing, am); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return applyAuthMethod(existing, am)
+	return goerrors.Join(errs...)
 }
 
-// EnsureIdpAuthMethodWithRetry calls EnsureIdpAuthMethod in a loop with exponential backoff until it
+// EnsureIdpAuthMethodsWithRetry calls EnsureIdpAuthMethods in a loop with exponential backoff until it
 // succeeds or ctx is cancelled. Intended to run as a goroutine.
-func EnsureIdpAuthMethodWithRetry(ctx context.Context) {
-	if strings.TrimSpace(os.Getenv("IDP_AUTH_METHOD_NAME")) == "" {
+func EnsureIdpAuthMethodsWithRetry(ctx context.Context) {
+	if strings.TrimSpace(os.Getenv("IDP_AUTH_METHODS")) == "" {
 		return
 	}
-	retryUntilEnsured(ctx, os.Getenv("IDP_AUTH_METHOD_NAME"), EnsureIdpAuthMethod)
+	retryUntilEnsured(ctx, "platform IdP", EnsureIdpAuthMethods)
 }
 
 // readRole returns the role or nil when it does not exist. Any other error is returned, so that a
