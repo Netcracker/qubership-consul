@@ -2169,7 +2169,12 @@ The CA certificate of the IdP is taken from the Secret `defaultsslcertificate` (
 and is not a deploy parameter.
 
 A user opens `/auth/login` to log in at the first issuer, or `/auth/login?idp=1` for the second one. API clients can send
-`Authorization: Bearer <JWT>`: the proxy picks the auth method by the `iss` claim.
+`Authorization: Bearer <JWT>` of an IdP: the proxy picks the auth method by the `iss` claim.
+
+Only the IdP users are authenticated by the proxy. Any other request — a service with its own Consul token (for example
+from `applications-k8s-m2m`) in `X-Consul-Token`, `Authorization` or `?token=`, a `/v1/acl/login` call, an API call
+without a token — is passed to Consul unchanged, so the services keep working through the Ingress as before. Consul
+checks such requests with its ACLs; make sure that the anonymous token has no rights.
 
 ## Consul Authentication Method
 

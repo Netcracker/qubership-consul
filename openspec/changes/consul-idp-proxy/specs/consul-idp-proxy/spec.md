@@ -109,10 +109,13 @@ before forwarding the request.
 - **WHEN** a navigation request has no readable session cookies
 - **THEN** the proxy SHALL answer 302 to `/auth/login?return_to=<request URI>`
 
-#### Scenario: No session, API request
+#### Scenario: Expired session, API request
 
-- **WHEN** a non-navigation request has no readable session cookies and no `Authorization` header
+- **WHEN** a non-navigation request carries session cookies of the proxy that cannot be used (unreadable, expired, or
+  the refresh token about to expire)
 - **THEN** the proxy SHALL answer 401 with `WWW-Authenticate: Bearer realm="consul"` and SHALL NOT call Consul
+
+> A request without any session cookie of the proxy is not an IdP user request; see "Pass-Through of Non-IdP Requests".
 
 #### Scenario: Refresh token about to expire
 
@@ -178,9 +181,10 @@ IdP logout SHALL be logged and SHALL NOT keep the cookies. A `POST` SHALL be sam
 
 ### Requirement: Bearer Clients
 
-A request with an `Authorization` header SHALL be served without cookies: the header SHALL be `Bearer <JWT>`; the JWT
-SHALL be verified by the IdP whose issuer equals its `iss` claim; the proxy SHALL log in to Consul with the method of
-that IdP, forward the request and log the token out after the response.
+A request with `Authorization: Bearer <JWT>` whose `iss` claim equals a configured issuer SHALL be served without
+cookies: the JWT SHALL be verified by that IdP; the proxy SHALL log in to Consul with the method of that IdP, forward
+the request and log the token out after the response. Any other `Authorization` value SHALL be passed through (see
+"Pass-Through of Non-IdP Requests").
 
 #### Scenario: Valid token
 
@@ -189,16 +193,51 @@ that IdP, forward the request and log the token out after the response.
 
 #### Scenario: Invalid token
 
-- **WHEN** the scheme is not Bearer, the token is empty, the `iss` matches no configured issuer, or the signature,
-  `iss`, `exp` or `aud` check fails
-- **THEN** the proxy SHALL answer 401 with `error="invalid_token"` (or `invalid_request`) and SHALL NOT call Consul
+- **WHEN** the `iss` of the JWT is a configured issuer and the signature, `exp` or `aud` check fails
+- **THEN** the proxy SHALL answer 401 with `error="invalid_token"` and SHALL NOT call Consul
+
+---
+
+### Requirement: Pass-Through of Non-IdP Requests
+
+The proxy authenticates only the users of the IdPs. A request SHALL be passed to Consul unchanged, except that the
+`Cookie` header is removed, when it carries no session cookie of the proxy, no `Authorization: Bearer` JWT of a
+configured issuer, and either has its own credentials (`X-Consul-Token`, another `Authorization` value, the `token`
+query parameter) or is not a browser navigation. Consul then decides with its ACLs (`default_policy: deny`), as without
+the proxy. This keeps the services that log in with `applications-k8s-m2m` (or any other auth method) working through
+the Ingress without a change. The proxy SHALL NOT log in to Consul for such a request.
+
+#### Scenario: m2m service with its own token
+
+- **WHEN** a service sends `X-Consul-Token: <token from applications-k8s-m2m>` without cookies
+- **THEN** Consul SHALL receive the request with that token
+
+#### Scenario: m2m login through the Ingress
+
+- **WHEN** a service sends `POST /v1/acl/login` with `AuthMethod: applications-k8s-m2m` and its service account JWT
+- **THEN** the request and the response of Consul SHALL be passed unchanged
+
+#### Scenario: Foreign Bearer
+
+- **WHEN** `Authorization: Bearer` carries a Consul SecretID or a JWT of an issuer that is not configured
+- **THEN** the header SHALL reach Consul unchanged
+
+#### Scenario: No credentials
+
+- **WHEN** an API request has no credentials and no session cookie
+- **THEN** it SHALL reach Consul without a token (the anonymous token)
+
+#### Scenario: Browser without a session
+
+- **WHEN** a browser navigation has no credentials and no session cookie
+- **THEN** the proxy SHALL redirect it to `/auth/login` and SHALL NOT pass it through
 
 ---
 
 ### Requirement: Upstream Request Hygiene
 
-The proxy SHALL remove `Authorization`, `Cookie`, a client `X-Consul-Token` and the `token` query parameter from the
-forwarded request, set `X-Consul-Token` to the session or Bearer token, drop `Set-Cookie` from Consul responses, and
+For requests of IdP users (session or IdP Bearer) the proxy SHALL remove `Authorization`, `Cookie`, a client
+`X-Consul-Token` and the `token` query parameter from the forwarded request, set `X-Consul-Token` to the session or Bearer token, drop `Set-Cookie` from Consul responses, and
 SHALL NOT buffer responses (blocking queries).
 
 #### Scenario: Client tries its own token

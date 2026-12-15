@@ -30,8 +30,23 @@ See proposal.
 ### 1. Separate Deployment and Service, not a sidecar
 
 The proxy is its own Deployment with its own Service. The UI Ingress / HTTPRoute point to it; the Consul server Service
-(8500/8501) is untouched, so in-cluster clients keep talking to Consul directly with their own tokens. Only the proxy
-Service answers 401 without credentials.
+(8500/8501) is untouched, so in-cluster clients keep talking to Consul directly with their own tokens.
+
+### 1a. The proxy authenticates only IdP users; everything else is passed through
+
+Services (m2m, `applications-k8s-m2m`) must keep working through the Ingress exactly as before the proxy. The proxy
+therefore treats a request as an IdP user request only when it has a session cookie of the proxy or an
+`Authorization: Bearer` JWT whose `iss` is a configured issuer. A browser navigation without them is sent to the IdP
+login form. Everything else — `X-Consul-Token`, another `Authorization` value (a SecretID, a service account JWT),
+`?token=`, `/v1/acl/login` of any method, an API call without credentials — is passed to Consul unchanged (only
+`Cookie` is removed), and Consul decides with its ACLs (`default_policy: deny`, the anonymous token has no rights).
+
+Consequence: any valid Consul token works through the Ingress, as before the proxy; the proxy does not restrict which
+auth method issued it. A request with expired session cookies is an IdP user request: it gets 401 (API) or the login
+form, never an anonymous pass-through.
+
+Rejected: allowing only tokens of `applications-k8s-m2m` (a `token/self` check per request) — stricter, but changes the
+behaviour for other existing clients; and a separate Ingress host for the API — exposes the same and needs another host.
 
 ### 2. The proxy is the OIDC client (not auth-bff)
 
@@ -74,7 +89,8 @@ Also rejected: a mandatory key in values (no zero-configuration deploy).
 
 ### 4. Session logic per request (ticket diagram)
 
-1. No/unreadable session → navigation: 302 `/auth/login?return_to=…`; API: 401.
+1. No session cookie at all → not an IdP user (decision 1a): navigation goes to the login form, the rest is passed
+   through. Unreadable session cookies → navigation: 302 `/auth/login?return_to=…`; API: 401.
 2. Refresh token expires within `REFRESH_TOKEN_LOGIN_BEFORE` (1m) or the session is older than `SESSION_MAX_AGE` (12h)
    → `/v1/acl/logout` of the cookie token, cookies cleared, treated as no session. No refresh is attempted.
 3. Consul token missing or expires within `CONSUL_TOKEN_REFRESH_BEFORE` (2m) → refresh at the IdP → verify the new JWT
@@ -96,7 +112,8 @@ is shared by the chart (`consul.idpProxy.methodName`), the operator (from `IDP_A
 - The browser picks the IdP with `/auth/login?idp=N` (default 0); the index goes into the login and session cookies, so
   refresh, logout and `/v1/acl/login` use the same IdP and method. An index that is out of range after a configuration
   change falls back to 0 (its tokens then fail validation and the user logs in again).
-- A Bearer client is matched by the unverified `iss` of its JWT; the signature is then checked by that IdP.
+- A Bearer client is matched by the unverified `iss` of its JWT; the signature is then checked by that IdP. A JWT of
+  another issuer is passed through (decision 1a).
 - The binding rules of the IdP roles are repeated for every method.
 
 Rejected: one method per Consul with a list of issuers — not supported by Consul.
@@ -145,6 +162,9 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
 - Status pages: inline CSS allowed by hash only, `frame-ancestors 'none'`.
 
 ## Risks / Trade-offs
+
+0. **Any Consul token works through the Ingress** (decision 1a), including the bootstrap token. The anonymous token
+   must stay without rights; check `consul acl token read -id anonymous` on the stands.
 
 1. **Parallel refreshes.** A burst of UI requests at the refresh boundary makes several logins; extra tokens expire
    after `MaxTokenTTL`. Deduplication needs shared state.

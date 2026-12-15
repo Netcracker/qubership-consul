@@ -358,14 +358,79 @@ func (h *harness) session() map[string]any {
 
 // ---------------------------------------------------------------- tests
 
-func TestNoCredentials(t *testing.T) {
+// Requests that do not belong to an IdP user reach Consul unchanged, as without the proxy (m2m services
+// with a token of applications-k8s-m2m); Consul decides with its ACLs.
+func TestNonIdPRequestsPassThrough(t *testing.T) {
 	h := newHarness(t)
+
+	// An API request without credentials goes to Consul with no token (the anonymous token).
 	resp := h.get("/v1/kv/demo", false)
-	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") == "" {
-		t.Fatalf("expected 401 with WWW-Authenticate, got %d", resp.StatusCode)
+	tok, _, hits := h.consul.last()
+	if resp.StatusCode != http.StatusOK || hits != 1 || tok != "" {
+		t.Fatalf("no credentials: status %d, hits %d, token %q", resp.StatusCode, hits, tok)
 	}
-	if _, _, hits := h.consul.last(); hits != 0 {
-		t.Fatal("request without credentials reached Consul")
+
+	// The token of a service is passed as is, and the proxy does not log in to Consul.
+	req := httptest.NewRequest(http.MethodPut, publicURL+"/v1/kv/demo?token=m2m-query", nil)
+	req.Header.Set("X-Consul-Token", "m2m-secret")
+	req.Header.Set("Cookie", "other=1")
+	if resp := h.do(req); resp.StatusCode != http.StatusOK {
+		t.Fatalf("X-Consul-Token: status %d", resp.StatusCode)
+	}
+	tok, hdr, _ := h.consul.last()
+	if tok != "m2m-secret" || hdr.Get("Cookie") != "" {
+		t.Fatalf("X-Consul-Token must reach Consul unchanged without cookies: token %q cookie %q", tok, hdr.Get("Cookie"))
+	}
+	if q := h.consul.lastQuery; q.Get("token") != "m2m-query" {
+		t.Fatalf("?token= must be kept, got %v", q)
+	}
+
+	// Authorization: Bearer with a Consul SecretID or a service account JWT is not an IdP token.
+	for _, bearer := range []string{"00000000-0000-0000-0000-000000000001", h.idp.sign(map[string]any{"iss": "https://kubernetes.default.svc", "sub": "system:serviceaccount:ns:app"})} {
+		req = httptest.NewRequest(http.MethodGet, publicURL+"/v1/kv/demo", nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		if resp := h.do(req); resp.StatusCode != http.StatusOK {
+			t.Fatalf("foreign bearer: status %d", resp.StatusCode)
+		}
+		if _, hdr, _ := h.consul.last(); hdr.Get("Authorization") != "Bearer "+bearer {
+			t.Fatal("a foreign Authorization header must reach Consul unchanged")
+		}
+	}
+
+	// The m2m login itself is a normal Consul call.
+	req = httptest.NewRequest(http.MethodPost, publicURL+"/v1/acl/login",
+		strings.NewReader(`{"AuthMethod":"applications-k8s-m2m","BearerToken":"sa-jwt"}`))
+	resp = h.do(req)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "auth method not found") {
+		t.Fatalf("m2m login must be answered by Consul: %d %s", resp.StatusCode, body)
+	}
+	if h.consul.logins.Load() != 0 {
+		t.Fatal("the proxy must not log in for a pass-through request")
+	}
+
+	// A browser without a session still goes to the IdP login form.
+	resp = h.get("/ui/services", true)
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login?") {
+		t.Fatalf("navigation without a session: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+// A browser whose session expired gets 401 for API calls and is not passed through anonymously.
+func TestExpiredSessionIsNotPassedThrough(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	for name, c := range h.jar {
+		c.Value = "garbage"
+		h.jar[name] = c
+	}
+	_, _, before := h.consul.last()
+	resp := h.get("/v1/kv/demo", false)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	}
+	if _, _, hits := h.consul.last(); hits != before {
+		t.Fatal("a request with session cookies must not reach Consul without a session")
 	}
 }
 
@@ -693,7 +758,8 @@ func TestSeveralIdPs(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+unknown)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("unknown issuer: status %d, want 401", w.Code)
+	// A JWT of another issuer is not an IdP token: it is passed to Consul as is.
+	if w.Code != http.StatusOK || h.consul.logins.Load() != 1 {
+		t.Fatalf("unknown issuer: status %d, logins %d; want pass-through", w.Code, h.consul.logins.Load())
 	}
 }

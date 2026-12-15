@@ -18,7 +18,10 @@ in Consul itself (ticket CPREQ-9673).
   - Per-request session logic of the ticket diagram: refresh token TTL → Consul token TTL → refresh at the IdP +
     `/v1/acl/login`; an expired session sends the user to the IdP login form.
   - Logout (`/auth/logout`) revokes the Consul token and ends the IdP session (back-channel logout).
-  - API clients may send `Authorization: Bearer <JWT>`: one-shot login, request, logout; no cache.
+  - API clients may send `Authorization: Bearer <IdP JWT>`: one-shot login, request, logout; no cache.
+  - Requests that are not from IdP users (services with their own Consul token, e.g. from `applications-k8s-m2m`,
+    `/v1/acl/login`, foreign `Authorization`) are passed to Consul unchanged, so m2m clients keep working through the
+    Ingress as before.
   - **Several IdPs (issuers)**: each issuer has its own client and its own Consul auth method; the browser picks the IdP
     with `/auth/login?idp=N`, a Bearer client is matched by the `iss` claim.
   - Static status pages (signed out, access denied, sign-in failed) with a strict CSP.
@@ -64,7 +67,8 @@ in Consul itself (ticket CPREQ-9673).
 ## Non-Goals
 
 - Consul Enterprise OIDC auth method and the built-in UI SSO of Consul.
-- Changes in the Consul server Service (port 8500 stays as is); only the proxy Service requires a login.
+- Changes in the Consul server Service (port 8500 stays as is).
+- Restricting which Consul tokens may be used through the Ingress: non-IdP requests are checked by Consul only.
 - A token cache for Bearer clients (see design, open questions).
 - A wider read policy for the UI (nodes, services): `idp-read` stays KV read only.
 

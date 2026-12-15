@@ -7,6 +7,9 @@
 //	consul_idp_token    Consul ACL token (SecretID, AccessorID, expiry) obtained via /v1/acl/login
 //	consul_idp_login    PKCE verifier, state and return path while the login is in progress
 //
+// Requests that do not belong to an IdP user (services with their own Consul token, for example from
+// applications-k8s-m2m) are passed to Consul unchanged.
+//
 // On every browser request the proxy follows the design diagram: check the refresh token TTL, then
 // the Consul token TTL, refresh both through the IdP and /v1/acl/login when one of them is about
 // to expire, and forward the request with X-Consul-Token.
@@ -412,9 +415,21 @@ func (s *Server) revokeConsulToken(ctx context.Context, r *http.Request) {
 
 // ---------------------------------------------------------------- proxy
 
+// handleProxy routes a request. The proxy authenticates only the users of the IdPs: a browser session
+// (cookies) or a Bearer JWT of a configured issuer. Every other request (services with their own Consul
+// token from applications-k8s-m2m or another method, /v1/acl/login, requests without a token) is passed to
+// Consul unchanged, as without the proxy, and Consul decides with its ACLs (default policy deny).
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "" {
-		s.proxyBearer(w, r)
+	if ix, raw := s.idpBearer(r); ix >= 0 {
+		s.proxyBearer(w, r, ix, raw)
+		return
+	}
+	if !hasSessionCookie(r) {
+		if hasClientCredentials(r) || !isNavigation(r) {
+			s.passThrough(w, r)
+			return
+		}
+		http.Redirect(w, r, "/auth/login?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 		return
 	}
 	st := s.ensure(w, r)
@@ -441,21 +456,29 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	s.forward(w, r.WithContext(context.WithValue(r.Context(), cookieAuthCtx{}, true)), st.tok.SecretID)
 }
 
-// proxyBearer serves API clients with Authorization: Bearer <JWT>. Nothing is stored: the Consul
-// token lives only for the duration of the request.
-func (s *Server) proxyBearer(w http.ResponseWriter, r *http.Request) {
+// passThrough forwards a request that does not belong to an IdP user as is: the client's own
+// X-Consul-Token, Authorization or ?token= reaches Consul unchanged. Only the cookies are removed.
+func (s *Server) passThrough(w http.ResponseWriter, r *http.Request) {
+	out := r.Clone(r.Context())
+	out.Header.Del("Cookie")
+	s.proxy.ServeHTTP(w, out)
+}
+
+// idpBearer returns the IdP index and the token of an Authorization: Bearer JWT whose iss is one of the
+// configured issuers, or -1. A Bearer value that is not such a JWT (a Consul SecretID, a service account
+// JWT of applications-k8s-m2m) belongs to the client and is passed through.
+func (s *Server) idpBearer(r *http.Request) (int, string) {
 	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	raw = strings.TrimSpace(raw)
 	if !strings.EqualFold(scheme, "Bearer") || raw == "" {
-		unauthorized(w, "invalid_request", "a Bearer token is required")
-		return
+		return -1, ""
 	}
-	ix := s.idpByIssuer(raw)
-	if ix < 0 {
-		s.log.Info("bearer token rejected", "error", "unknown issuer")
-		unauthorized(w, "invalid_token", "the access token is invalid or expired")
-		return
-	}
+	return s.idpByIssuer(raw), raw
+}
+
+// proxyBearer serves API clients with Authorization: Bearer <IdP JWT>. Nothing is stored: the Consul
+// token lives only for the duration of the request.
+func (s *Server) proxyBearer(w http.ResponseWriter, r *http.Request, ix int, raw string) {
 	id, err := s.idps[ix].Verify(r.Context(), raw)
 	if err != nil {
 		s.log.Info("bearer token rejected", "error", err)
@@ -601,6 +624,17 @@ func (s *Server) clearSession(w http.ResponseWriter) {
 	s.clearCookie(w, cookieSession, "/")
 	s.clearCookie(w, cookieRefresh, "/")
 	s.clearCookie(w, cookieToken, "/")
+}
+
+// hasSessionCookie reports whether the request carries any cookie of the proxy session: such a request
+// comes from a browser of an IdP user, also when the cookies have expired.
+func hasSessionCookie(r *http.Request) bool {
+	return hasCookie(r, cookieSession) || hasCookie(r, cookieRefresh) || hasCookie(r, cookieToken)
+}
+
+// hasClientCredentials reports whether the client sends its own Consul credentials.
+func hasClientCredentials(r *http.Request) bool {
+	return r.Header.Get("X-Consul-Token") != "" || r.Header.Get("Authorization") != "" || r.URL.Query().Has("token")
 }
 
 func hasCookie(r *http.Request, name string) bool {

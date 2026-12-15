@@ -9,6 +9,7 @@
 - [x] 1.7 Reverse proxy: header/query hygiene, no buffering, `Set-Cookie` dropped, `ACL not found` drops the token cookie
 - [x] 1.8 CSRF check for cookie writes and `POST /auth/logout`; safe `return_to`
 - [x] 1.9 Bearer clients: one-shot login, forward, logout
+- [x] 1.9a Pass-through of non-IdP requests (own `X-Consul-Token`, foreign `Authorization`, `?token=`, API without credentials); tests `TestNonIdPRequestsPassThrough`, `TestExpiredSessionIsNotPassedThrough`
 - [x] 1.10 Status pages with CSP by hash (`page.go`)
 - [x] 1.12 Cookie key kept in a Kubernetes Secret created by the proxy (`internal/kube`, `COOKIE_SECRET_KUBE_NAME`), tests for create, reuse, concurrent create, foreign Secret, API error
 - [x] 1.11 Dockerfile (tests in the build), `dev/` stand with Keycloak and Consul
@@ -83,4 +84,5 @@
 - [ ] 6.7 Several replicas share the session
 - [ ] 6.8 `consul-read` and `consul-admin` users get the expected access; a user without the roles gets 403
 - [ ] 6.9 CA from `defaultsslcertificate` used by the proxy and Consul
+- [ ] 6.11 m2m service through the Ingress: `/v1/acl/login` with `applications-k8s-m2m`, then requests with `X-Consul-Token`; anonymous token without rights
 - [ ] 6.10 Key Secret: created by the first replica, the same key on all replicas, kept after a redeploy and a pod restart
