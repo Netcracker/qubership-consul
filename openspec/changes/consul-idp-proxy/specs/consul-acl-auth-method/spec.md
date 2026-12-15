@@ -8,7 +8,7 @@ The operator SHALL create and update the JWT auth methods of the platform IdPs a
 set, and SHALL NOT manage them when it is empty.
 
 `IDP_AUTH_METHODS` is a JSON list of `{name, jwksUrl, issuer, audiences}`; `name`, `jwksUrl` and `issuer` are required.
-`IDP_USERNAME_CLAIM` (default `preferred_username`) and `IDP_JWKS_CA_CERT` apply to all methods. Each method SHALL be:
+`IDP_USERNAME_CLAIM` (default `preferred_username`) and the CA bundle apply to all methods. Each method SHALL be:
 
 - type `jwt`, description "Auth method of the platform IdP for the Consul UI users", `MaxTokenTTL` 15 minutes;
 - config `JWKSURL`, `BoundIssuer`, `JWTSupportedAlgs: [RS256]`, `ClaimMappings {<usernameClaim>: username}`,
@@ -58,8 +58,10 @@ The methods SHALL be ensured by a runnable separate from `applications-k8s-m2m`,
 ### Requirement: Chart Settings of the IdP Auth Methods
 
 When the IdP proxy is deployed, the chart SHALL set on the operator `IDP_AUTH_METHODS` (one entry per
-`idpProxy.oidc.issuer[i]`), `IDP_USERNAME_CLAIM` from `idpProxy.oidc.usernameClaim`, and `IDP_JWKS_CA_CERT` from the
-Secret `defaultsslcertificate` key `ca.crt` with `optional: true`.
+`idpProxy.oidc.issuer[i]`), `IDP_USERNAME_CLAIM` from `idpProxy.oidc.usernameClaim`, and `IDP_JWKS_CA_DIR` pointing to the
+Secret `defaultsslcertificate` mounted with `optional: true`. The CA bundle SHALL be `IDP_JWKS_CA_CERT` when set,
+otherwise the sorted, deduplicated PEM of every certificate (PEM or DER) of every non-hidden file of `IDP_JWKS_CA_DIR`;
+files without certificates SHALL be ignored.
 
 - `name`: `idpProxy.consul.authMethod` for index 0, `<authMethod>-<i>` otherwise;
 - `issuer`: `issuer[i]` without a trailing `/`;

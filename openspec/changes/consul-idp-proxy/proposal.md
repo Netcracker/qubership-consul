@@ -37,7 +37,7 @@ in Consul itself (ticket CPREQ-9673).
   - `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl`, `consul.jwksUrl` are lists aligned by index (a single string is
     still accepted).
   - The UI Ingress / HTTPRoute point to the proxy service when the proxy is deployed.
-  - The IdP CA is taken from the platform Secret `defaultsslcertificate` (key `ca.crt`, optional).
+  - The IdP CA is taken from the platform Secret `defaultsslcertificate` (any key names, optional).
   - IdP roles by access level in `idpProxy.acl.idpRoles`, defaults `read: [consul-read]` → Consul role `idp-read`
     (KV read), `admin: [consul-admin]` → `idp-admin` (`global-management`).
 - CI: image `qubership-consul-idp-proxy` in `.qubership/docker-build-config.cfg`, `push.yml`, `clean.yml`.

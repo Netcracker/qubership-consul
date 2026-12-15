@@ -121,7 +121,7 @@ Rejected: one method per Consul with a list of issuers — not supported by Cons
 ### 6. Auth methods are created by the operator, roles by a ConsulACL
 
 - The operator reads `IDP_AUTH_METHODS` (JSON list `{name, jwksUrl, issuer, audiences}`), `IDP_USERNAME_CLAIM`
-  (default `preferred_username`) and `IDP_JWKS_CA_CERT` (shared by all methods). Each method: type `jwt`, `RS256`,
+  (default `preferred_username`) and the CA from `IDP_JWKS_CA_DIR` or `IDP_JWKS_CA_CERT` (shared by all methods). Each method: type `jwt`, `RS256`,
   `ClaimMappings {<usernameClaim>: username}`, `ListClaimMappings {/realm_access/roles: roles}`, `MaxTokenTTL` 15m,
   `BoundAudiences` when set. Create when missing, update when different, otherwise no write. A separate runnable with
   exponential back-off, so an unavailable IdP does not delay `applications-k8s-m2m`. Errors of one method do not stop the
@@ -144,8 +144,10 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
   client `consul-ui` (a placeholder; the proxy logs a warning for it and for an unresolved `${…}`).
 - JWKS URL: `consul.jwksUrl[i]`, else `<internalUrl[i] or issuer[i]>/protocol/openid-connect/certs`.
 - Audiences: `oidc.audiences` for all methods, else `[clientId[i]]` per method.
-- IdP CA: Secret `defaultsslcertificate`, key `ca.crt`, mounted `optional: true` into the proxy and passed
-  `optional: true` to the operator. When the file is missing the proxy uses the system trust store.
+- IdP CA: Secret `defaultsslcertificate` with any key names, mounted `optional: true` as a directory into the proxy
+  (`OIDC_CA_FILE`) and the operator (`IDP_JWKS_CA_DIR`). Every certificate (PEM or DER) of every key is used: the proxy
+  adds them to the system trust store, the operator puts them into `JWKSCACert` as a PEM bundle. Without certificates
+  the proxy uses the system trust store alone.
 - Consul address: `consul.addr`, else the server Service of the release (https:8501 with the server CA when
   `global.tls.httpsOnly`).
 

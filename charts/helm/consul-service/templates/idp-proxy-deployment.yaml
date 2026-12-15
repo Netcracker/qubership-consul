@@ -127,8 +127,9 @@ spec:
             - name: USERNAME_CLAIM
               value: {{ $p.oidc.usernameClaim | quote }}
             {{- end }}
+            {{- /* A directory: every certificate of the Secret is used, whatever the key names. */}}
             - name: OIDC_CA_FILE
-              value: /etc/idp-proxy/oidc-ca/ca.crt
+              value: /etc/idp-proxy/oidc-ca
             {{- if $p.oidc.insecureSkipVerify }}
             - name: OIDC_INSECURE_SKIP_VERIFY
               value: "true"

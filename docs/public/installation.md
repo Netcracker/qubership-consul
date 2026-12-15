@@ -2165,8 +2165,9 @@ created at deploy time by the Consul ACL Configurator operator.
 | `idpProxy.cookieSecret.value` / `existingSecret` | `""`                                                      | Key that encrypts the session cookies (at least 32 characters). Empty: the proxy generates a key on the first start and keeps it in the Secret `<fullname>-idp-proxy-session-key`, which is created by the proxy (not by Helm) and survives upgrades and uninstall. To rotate the key, delete that Secret and restart the proxy pods; all users log in again. |
 
 A user with a role from a list gets the access level of the list; a user without any of the roles cannot log in. 
-The CA certificate of the IdP is taken from the Secret `defaultsslcertificate` (key `ca.crt`); the Secret is optional 
-and is not a deploy parameter.
+The CA certificates of the IdP are taken from the Secret `defaultsslcertificate`: every key of the Secret is used,
+whatever its name (PEM with one or several certificates, or DER), and the certificates are added to the system trust
+store. The Secret is optional and is not a deploy parameter.
 
 A user opens `/auth/login` to log in at the first issuer, or `/auth/login?idp=1` for the second one. API clients can send
 `Authorization: Bearer <JWT>` of an IdP: the proxy picks the auth method by the `iss` claim.

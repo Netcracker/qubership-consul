@@ -65,6 +65,12 @@ spec:
             items:
               - key: {{ $aclBootstrapSecretKey }}
                 path: CONSUL_ACL_BOOTSTRAP_TOKEN
+        {{- if include "consul.idpProxy.enabled" . }}
+        - name: idp-ca
+          secret:
+            secretName: {{ include "consul.idpProxy.caSecret" . }}
+            optional: true
+        {{- end }}
       {{- if not (eq (include "openshift.enabled" .) "true") }}
       securityContext:
         {{- include "consul.globalPodSecurityContext" . | nindent 8 }}
@@ -124,6 +130,11 @@ spec:
             - name: consul-acl-configurator-pod-secrets
               mountPath: {{ $aclConfiguratorPodSecretsMount }}
               readOnly: true
+            {{- if include "consul.idpProxy.enabled" . }}
+            - name: idp-ca
+              mountPath: /etc/consul-acl-configurator/idp-ca
+              readOnly: true
+            {{- end }}
           env:
             - name: JWKS_URL
               value: "http://{{ template "consul-acl-configurator.name" . }}-jwks-proxy:8080/openid/v1/jwks"
@@ -163,12 +174,9 @@ spec:
               value: {{ include "consul.idpProxy.authMethods" . | quote }}
             - name: IDP_USERNAME_CLAIM
               value: {{ default "" $idpOidc.usernameClaim | quote }}
-            - name: IDP_JWKS_CA_CERT
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "consul.idpProxy.caSecret" . | quote }}
-                  key: ca.crt
-                  optional: true
+            {{- /* Every certificate of the Secret is put into JWKSCACert, whatever the key names. */}}
+            - name: IDP_JWKS_CA_DIR
+              value: /etc/consul-acl-configurator/idp-ca
             {{- end }}
             - name: RECONCILE_PERIOD_SECONDS
               value: {{ default "100" .Values.consulAclConfigurator.reconcilePeriod | quote }}

@@ -309,12 +309,19 @@ stays external. The browser SHALL still be redirected to the external authorizat
 
 The proxy SHALL retry the OIDC discovery of each IdP (30 attempts, 2 s apart) and fail when it does not succeed. It SHALL
 log a warning when a client id is the chart placeholder `consul-ui`, when an issuer contains an unresolved `${`, when
-TLS verification is disabled, and when `OIDC_CA_FILE` does not exist (the system trust store is then used).
+TLS verification is disabled, and when `OIDC_CA_FILE` does not exist or holds no certificates (the system trust store
+is then used). `OIDC_CA_FILE` MAY be a file or a directory; every certificate (PEM or DER) of every non-hidden file SHALL
+be added to the system trust store, and files without certificates SHALL be ignored with a warning.
 
-#### Scenario: Missing CA file
+#### Scenario: Missing CA
 
-- **WHEN** `OIDC_CA_FILE=/etc/idp-proxy/oidc-ca/ca.crt` and the optional Secret is not mounted
+- **WHEN** `OIDC_CA_FILE=/etc/idp-proxy/oidc-ca` and the optional Secret is not mounted
 - **THEN** the proxy SHALL start with the system trust store
+
+#### Scenario: Any key names
+
+- **WHEN** the Secret has the keys `secret-cert-00.cer` and `secret-cert-01.cer`
+- **THEN** the proxy SHALL trust the certificates of both
 
 ---
 
@@ -392,8 +399,8 @@ unchanged.
 
 #### Scenario: IdP CA
 
-- **THEN** the chart SHALL mount the Secret `defaultsslcertificate` (key `ca.crt`) with `optional: true` at
-  `/etc/idp-proxy/oidc-ca` and set `OIDC_CA_FILE` to it
+- **THEN** the chart SHALL mount the Secret `defaultsslcertificate` (all keys) with `optional: true` at
+  `/etc/idp-proxy/oidc-ca` and set `OIDC_CA_FILE` to the directory
 
 #### Scenario: Consul address
 
