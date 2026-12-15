@@ -61,11 +61,11 @@ func run() error {
 		return err
 	}
 
-	if _, statErr := os.Stat(cfg.OIDCCAFile); cfg.OIDCCAFile != "" && errors.Is(statErr, os.ErrNotExist) {
-		log.Warn("the IdP CA file does not exist, the system trust store is used", "file", cfg.OIDCCAFile)
-		cfg.OIDCCAFile = ""
+	idpRoots, err := idpCAPool(cfg.OIDCCAFile, log)
+	if err != nil {
+		return fmt.Errorf("IdP TLS: %w", err)
 	}
-	idpTransport, err := transport(cfg.OIDCCAFile, cfg.OIDCInsecureSkipVerify, 0)
+	idpTransport, err := transport(idpRoots, cfg.OIDCInsecureSkipVerify, 0)
 	if err != nil {
 		return fmt.Errorf("IdP TLS: %w", err)
 	}
@@ -107,7 +107,18 @@ func run() error {
 		providers = append(providers, provider)
 	}
 
-	consulTransport, err := transport(cfg.ConsulCAFile, false, cfg.UpstreamTimeout)
+	var consulRoots *x509.CertPool
+	if cfg.ConsulCAFile != "" {
+		certs, _, err := caCertificates(cfg.ConsulCAFile)
+		if err != nil {
+			return fmt.Errorf("consul TLS: %w", err)
+		}
+		if len(certs) == 0 {
+			return fmt.Errorf("consul TLS: no certificates in %s", cfg.ConsulCAFile)
+		}
+		consulRoots = certPool(certs)
+	}
+	consulTransport, err := transport(consulRoots, false, cfg.UpstreamTimeout)
 	if err != nil {
 		return fmt.Errorf("consul TLS: %w", err)
 	}
@@ -164,25 +175,40 @@ func sharedCookieKey(ctx context.Context, cfg *config.Config, log *slog.Logger) 
 	}
 }
 
-func transport(caFile string, insecure bool, responseTimeout time.Duration) (*http.Transport, error) {
+// idpCAPool returns the system trust store with the CAs of OIDC_CA_FILE (a file or a directory such as the mounted
+// Secret defaultsslcertificate with any key names), or nil (the system trust store alone) when there are none:
+// the Secret is optional.
+func idpCAPool(path string, log *slog.Logger) (*x509.CertPool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	certs, skipped, err := caCertificates(path)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Warn("the IdP CA path does not exist, the system trust store is used", "path", path)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(skipped) > 0 {
+		log.Warn("files without certificates are ignored", "files", skipped)
+	}
+	if len(certs) == 0 {
+		log.Warn("no IdP CA certificates found, the system trust store is used", "path", path)
+		return nil, nil
+	}
+	log.Info("IdP CA certificates added to the system trust store", "path", path, "subjects", subjects(certs))
+	return certPool(certs), nil
+}
+
+// transport clones the default transport; roots nil keeps the system trust store.
+func transport(roots *x509.CertPool, insecure bool, responseTimeout time.Duration) (*http.Transport, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ResponseHeaderTimeout = responseTimeout
-	if caFile == "" && !insecure {
+	if roots == nil && !insecure {
 		return t, nil
 	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure} //nolint:gosec // dev stands only
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, err
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("no certificates in %s", caFile)
-		}
-		tc.RootCAs = pool
-	}
-	t.TLSClientConfig = tc
+	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, InsecureSkipVerify: insecure} //nolint:gosec // dev stands only
 	return t, nil
 }
 

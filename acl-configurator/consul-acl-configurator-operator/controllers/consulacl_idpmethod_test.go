@@ -1,7 +1,18 @@
 package controllers
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +26,71 @@ func setupIdpEnv(t *testing.T) {
 	t.Setenv("IDP_AUTH_METHODS", idpMethodsJSON)
 	t.Setenv("IDP_USERNAME_CLAIM", "")
 	t.Setenv("IDP_JWKS_CA_CERT", "")
+	t.Setenv("IDP_JWKS_CA_DIR", "")
+}
+
+func testCADER(t *testing.T, cn string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
+func TestIdpJWKSCACert_DirectoryWithAnyKeyNames(t *testing.T) {
+	setupIdpEnv(t)
+	dir := t.TempDir()
+	a, b := testCADER(t, "a"), testCADER(t, "b")
+	pemA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a})
+	pemB := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b})
+	files := map[string][]byte{
+		"secret-cert-00.cer": pemA,
+		"secret-cert-01.cer": b, // DER
+		"duplicate.pem":      pemA,
+		"tls.key":            pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1}}),
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("IDP_JWKS_CA_DIR", dir)
+
+	got, err := idpJWKSCACert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := []string{string(pemA), string(pemB)}
+	sort.Strings(blocks)
+	if want := strings.TrimSpace(strings.Join(blocks, "")); got != want {
+		t.Errorf("unexpected bundle\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestIdpJWKSCACert_MissingOrEmptyDirectory(t *testing.T) {
+	setupIdpEnv(t)
+	for _, dir := range []string{filepath.Join(t.TempDir(), "none"), t.TempDir()} {
+		t.Setenv("IDP_JWKS_CA_DIR", dir)
+		if got, err := idpJWKSCACert(); err != nil || got != "" {
+			t.Errorf("%s: got %q, err %v", dir, got, err)
+		}
+	}
+}
+
+func TestIdpJWKSCACert_EnvWins(t *testing.T) {
+	setupIdpEnv(t)
+	t.Setenv("IDP_JWKS_CA_CERT", "pem")
+	t.Setenv("IDP_JWKS_CA_DIR", t.TempDir())
+	if got, _ := idpJWKSCACert(); got != "pem" {
+		t.Errorf("got %q", got)
+	}
 }
 
 func TestEnsureIdpAuthMethods_NotConfigured_DoesNothing(t *testing.T) {

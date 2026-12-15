@@ -17,7 +17,9 @@ package controllers
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	goerrors "errors"
 	"fmt"
 	"io"
@@ -1401,7 +1403,7 @@ type idpIssuerSetting struct {
 
 // idpAuthMethodsFromEnv builds the JWT auth methods of the platform IdPs (the users of the Consul UI log in with
 // them through consul-idp-proxy), one per issuer. IDP_AUTH_METHODS is a JSON list of idpIssuerSetting; the username
-// claim (IDP_USERNAME_CLAIM) and the CA of the JWKS endpoints (IDP_JWKS_CA_CERT) are shared. It returns nothing
+// claim (IDP_USERNAME_CLAIM) and the CA of the JWKS endpoints (idpJWKSCACert) are shared. It returns nothing
 // when IDP_AUTH_METHODS is not set: the methods are not managed then.
 func idpAuthMethodsFromEnv() ([]*consulApi.ACLAuthMethod, error) {
 	raw := strings.TrimSpace(os.Getenv("IDP_AUTH_METHODS"))
@@ -1416,7 +1418,10 @@ func idpAuthMethodsFromEnv() ([]*consulApi.ACLAuthMethod, error) {
 	if usernameClaim == "" {
 		usernameClaim = idpDefaultUsernameClaim
 	}
-	caCert := strings.TrimSpace(os.Getenv("IDP_JWKS_CA_CERT"))
+	caCert, err := idpJWKSCACert()
+	if err != nil {
+		return nil, err
+	}
 	methods := make([]*consulApi.ACLAuthMethod, 0, len(settings))
 	for i, st := range settings {
 		name, jwksURL, issuer := strings.TrimSpace(st.Name), strings.TrimSpace(st.JWKSURL), strings.TrimSpace(st.Issuer)
@@ -1445,6 +1450,85 @@ func idpAuthMethodsFromEnv() ([]*consulApi.ACLAuthMethod, error) {
 		})
 	}
 	return methods, nil
+}
+
+// idpJWKSCACert returns the PEM CA bundle of the JWKS endpoints: IDP_JWKS_CA_CERT when set, otherwise the
+// certificates of every file of the directory IDP_JWKS_CA_DIR (the mounted Secret defaultsslcertificate with any key
+// names; PEM files with several certificates and DER files are accepted, other files are ignored). The bundle is
+// sorted so that it does not change between the reconciliations; it is empty when there are no certificates.
+func idpJWKSCACert() (string, error) {
+	if pemCert := strings.TrimSpace(os.Getenv("IDP_JWKS_CA_CERT")); pemCert != "" {
+		return pemCert, nil
+	}
+	dir := strings.TrimSpace(os.Getenv("IDP_JWKS_CA_DIR"))
+	if dir == "" {
+		return "", nil
+	}
+	entries, err := os.ReadDir(dir)
+	if goerrors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot read IDP_JWKS_CA_DIR %s: %w", dir, err)
+	}
+	seen := map[string]bool{}
+	var blocks []string
+	for _, e := range entries {
+		// The hidden entries of a Secret volume (..data and the timestamped directory) duplicate the keys.
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return "", fmt.Errorf("cannot read %s: %w", p, err)
+		}
+		ders := certificatesDER(data)
+		if len(ders) == 0 {
+			log.Info("file without certificates is ignored", "file", p)
+			continue
+		}
+		for _, der := range ders {
+			b := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+			if !seen[b] {
+				seen[b] = true
+				blocks = append(blocks, b)
+			}
+		}
+	}
+	sort.Strings(blocks)
+	return strings.TrimSpace(strings.Join(blocks, "")), nil
+}
+
+// certificatesDER returns the DER certificates of PEM data, or of DER data when there is no PEM block.
+func certificatesDER(data []byte) [][]byte {
+	var ders [][]byte
+	if !bytes.Contains(data, []byte("-----BEGIN")) {
+		certs, err := x509.ParseCertificates(data)
+		if err != nil {
+			return nil
+		}
+		for _, c := range certs {
+			ders = append(ders, c.Raw)
+		}
+		return ders
+	}
+	for rest := data; ; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return ders
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err == nil {
+			ders = append(ders, block.Bytes)
+		}
+	}
 }
 
 // EnsureIdpAuthMethods creates or updates the auth methods of the platform IdPs in Consul. It does nothing when
