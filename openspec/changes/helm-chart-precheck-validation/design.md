@@ -11,12 +11,16 @@ Image builds were split between `dev_build.yml` (selective builds for pushes and
 
 ## Decisions
 
-### Run the pre-check inside the shared build workflow
+### Run the pre-check inside the shared prechecks workflow
 
-The reusable `docker-buildx.yml` already runs the `helm-precheck` action on every chart. Calling it from
-`build.yml` avoids a separate `helm-precheck.yaml` and keeps one definition of the check across repositories.
-`helm-template-extra-args: "--api-versions networking.k8s.io/v1/Ingress"` is passed so that the Ingress
-templates render. The alternative, a standalone workflow, would duplicate toolkit logic.
+At the pinned toolkit commit, the Helm pre-check (`helm lint`, `helm template`, `kubeconform`) is a job inside
+the reusable `prechecks.yml`, not inside `docker-buildx.yml` — the toolkit moved it there at the same commit that
+added `prechecks.yml` itself. Calling `prechecks` from `build.yml` avoids a separate `helm-precheck.yaml` and
+keeps one definition of the check across repositories. `helm-template-extra-args: "--api-versions
+networking.k8s.io/v1/Ingress"` is passed to `prechecks`, not to `multiplatform_build`, so the Ingress templates
+render; passing it to `multiplatform_build` instead fails the workflow outright, since `docker-buildx.yml` at
+this pin does not declare that input (see Risks). The alternative, a standalone workflow, would duplicate
+toolkit logic.
 
 ### Three values profiles
 
@@ -41,7 +45,18 @@ Alternative considered: delete the repeated keys from the defaults. Rejected bec
 ### Pin the reusable workflow to a commit SHA
 
 The caller pins `docker-buildx.yml` to a full SHA, so that a change in the toolkit cannot alter this repository's
-build unnoticed. The caller grants only `contents: read` and `packages: write`.
+build unnoticed. The caller grants only `contents: read` and `packages: write`. `multiplatform_build` also carries
+`needs: prechecks`, where `prechecks` calls `Netcracker/platform-ci-toolkit/.github/workflows/prechecks.yml` with
+`skill-paths: agent-packages/troubleshoot-consul/.apm/skills`, pinned to the same toolkit commit as
+`docker-buildx.yml` so the two shared workflows this repository calls stay on one known-good revision.
+
+The build's `concurrency` group and `cancel-in-progress` were also widened to match: previously only a
+pull-request run got a group keyed on its ref, so a new push to the PR cancelled its own previous build, while
+every plain branch push fell into a group keyed on the unique `run_id` and never cancelled anything. Now a push to
+any branch other than `main`, excluding a branch-deletion event, also gets a group keyed on its ref with
+`cancel-in-progress` enabled — the same treatment a PR already got. A push to `main`, a release, and a
+`workflow_dispatch` run keep the unique-per-run group and are never cancelled, because those builds must run to
+completion and publish.
 
 ### Local execution with `act`
 

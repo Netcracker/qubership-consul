@@ -13,6 +13,18 @@ Images SHALL be built by `.github/workflows/build.yml`, which calls
 The caller SHALL grant only `contents: read` and `packages: write`, and the workflow SHALL declare
 `permissions: contents: read` at the top level.
 
+`build.yml` SHALL also declare a `prechecks` job calling `Netcracker/platform-ci-toolkit/.github/workflows/prechecks.yml`,
+pinned to the same commit SHA as `docker-buildx.yml`, with `skill-paths: agent-packages/troubleshoot-consul/.apm/skills`
+and `helm-template-extra-args: "--api-versions networking.k8s.io/v1/Ingress"`. `multiplatform_build` SHALL declare
+`needs: prechecks` and SHALL NOT run until `prechecks` succeeds, and SHALL NOT itself declare
+`helm-template-extra-args`, since `docker-buildx.yml` at this pin does not accept it.
+
+A pull-request run and a push to any branch other than `main` SHALL share a concurrency group keyed on
+`github.ref`, with `cancel-in-progress` enabled, so that a new run cancels the previous run sharing that group. A
+push to `main`, a release, and a `workflow_dispatch` run SHALL each use a concurrency group unique to that run and
+SHALL NOT be cancelled by another run. A branch-deletion push event SHALL NOT be grouped or cancelled as a build
+push.
+
 The repository SHALL NOT contain `dev_build.yml`, `push.yml` or `.github/scripts/matrix.sh`.
 
 #### Scenario: Push or pull request
@@ -24,6 +36,31 @@ The repository SHALL NOT contain `dev_build.yml`, `push.yml` or `.github/scripts
 
 - **WHEN** a push changes only paths listed in `paths-ignore`
 - **THEN** `build.yml` does not start
+
+#### Scenario: Prechecks gate the build
+
+- **WHEN** `build.yml` runs
+- **THEN** `multiplatform_build` waits for `prechecks` to succeed before building any component
+
+#### Scenario: Prechecks failure blocks the build
+
+- **WHEN** the `prechecks` job fails
+- **THEN** `multiplatform_build` does not run
+
+#### Scenario: Second push to a feature branch
+
+- **WHEN** a branch other than `main` is pushed to while a build for that branch is still running
+- **THEN** the earlier build is cancelled and the new one proceeds
+
+#### Scenario: Push to main is never cancelled
+
+- **WHEN** a push to `main` triggers a build while another run is in progress
+- **THEN** the `main` build runs to completion and is not cancelled
+
+#### Scenario: Branch deletion does not cancel a build
+
+- **WHEN** a branch is deleted
+- **THEN** the resulting push event does not cancel or share a group with a build for that ref
 
 ### Requirement: Component Configuration
 
