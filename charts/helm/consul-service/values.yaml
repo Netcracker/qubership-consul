@@ -589,18 +589,18 @@ server:
   # endpoint and is not configurable, but its timing parameters can be tuned here.
   # @type: map
   livenessProbe:
-    initialDelaySeconds: 0
+    initialDelaySeconds: 30
     periodSeconds: 10
     timeoutSeconds: 1
     successThreshold: 1
-    failureThreshold: 3
+    failureThreshold: 10
 
   # Configures the readiness probe (https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
   # for the server container. The probe command itself checks the Consul leader status
   # endpoint and is not configurable, but its timing parameters can be tuned here.
   # @type: map
   readinessProbe:
-    initialDelaySeconds: 5
+    initialDelaySeconds: 120
     periodSeconds: 3
     timeoutSeconds: 5
     successThreshold: 1
