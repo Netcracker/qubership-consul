@@ -74,11 +74,12 @@ Check Data In Key
     Get And Check Test Data From Consul  ${test_key}  ${test_value}
 
 Granular Backup
-    ${data}=  Set Variable  {"dbs":["${DATACENTER_NAME}"]}
-    ${response}=  Post Request  backupsession  /backup  data=${data}  headers=${headers}
-    ${backup_id}=  Set Variable  ${response.content}
-    Wait Until Keyword Succeeds  ${BACKUP_TIMEOUT}  ${BACKUP_TIME_INTERVAL}
-    ...  Check Backup Status  ${backup_id}  ${True}
+    ${dbs}=  Create List  ${DATACENTER_NAME}
+    ${backup_id}=  Create Backup With Retry
+    ...  ${CONSUL_BACKUP_DAEMON_PROTOCOL}://${CONSUL_BACKUP_DAEMON_HOST}:${CONSUL_BACKUP_DAEMON_PORT}
+    ...  ${CONSUL_BACKUP_DAEMON_USERNAME}  ${CONSUL_BACKUP_DAEMON_PASSWORD}
+    ...  dbs=${dbs}
+    Check Backup Status  ${backup_id}  ${True}
     RETURN  ${backup_id}
 
 Delete Backup From Backup Daemon
