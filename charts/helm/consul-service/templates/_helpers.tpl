@@ -601,6 +601,13 @@ Find a Deployment Status Provisioner image in various places.
 {{- end -}}
 
 {{/*
+Image of consul-idp-proxy. A wrapper chart may redefine it (for example to take the image from the deploy descriptor).
+*/}}
+{{- define "consul-idp-proxy.image" -}}
+    {{- printf "%s" .Values.idpProxy.dockerImage -}}
+{{- end -}}
+
+{{/*
 Returns Consul port to communicate.
 */}}
 {{- define "consul.port" -}}

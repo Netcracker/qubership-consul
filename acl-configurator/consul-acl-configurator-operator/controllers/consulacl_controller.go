@@ -1556,6 +1556,7 @@ func EnsureIdpAuthMethods() error {
 // succeeds or ctx is cancelled. Intended to run as a goroutine.
 func EnsureIdpAuthMethodsWithRetry(ctx context.Context) {
 	if strings.TrimSpace(os.Getenv("IDP_AUTH_METHODS")) == "" {
+		log.Info("IDP_AUTH_METHODS is not set: the auth methods of the platform IdP are not managed")
 		return
 	}
 	retryUntilEnsured(ctx, "platform IdP", EnsureIdpAuthMethods)

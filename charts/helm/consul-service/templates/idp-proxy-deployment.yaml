@@ -90,7 +90,7 @@ spec:
       {{- end }}
       containers:
         - name: idp-proxy
-          image: {{ $p.dockerImage }}
+          image: {{ template "consul-idp-proxy.image" . }}
           imagePullPolicy: Always
           ports:
             - name: http
