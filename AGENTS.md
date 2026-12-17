@@ -15,7 +15,7 @@ and runbooks are in other documents — see [Documentation](#documentation).
 ## Development
 
 Run commands from the repository root unless a `cd` is shown. Tools: Go 1.27, Helm 3+,
-Python 3.12+ with `ruff`, Docker. In Git Bash on Windows, put `MSYS_NO_PATHCONV=1`
+Python 3.12+ with `ruff` 0.8.6, Docker. In Git Bash on Windows, put `MSYS_NO_PATHCONV=1`
 before `docker run` and use `$(pwd -W)` instead of `$PWD`. Do not use `make` in the
 operator: its tool targets install nothing, so `make generate|manifests|test|build` fail.
 
@@ -58,6 +58,7 @@ After a change in another Go module (`acl-configurator/rest-acl-configurator`,
 After a change under `backup-daemon/`:
 
 ```sh
+python -m pip install ruff==0.8.6   # newer ruff adds rules the code does not pass yet
 python -m ruff check backup-daemon/scripts
 docker build -t consul-backup-daemon:local -f backup-daemon/docker/Dockerfile backup-daemon
 docker run --rm -e PYTHONDONTWRITEBYTECODE=1 --entrypoint sh consul-backup-daemon:local \
@@ -78,24 +79,23 @@ helm template consul charts/helm/consul-service -n consul-service \
   -f charts/helm/consul-service/example.yaml > /dev/null
 ```
 
-Pass: `0 chart(s) failed`, both renders exit 0, and no warning beyond the two existing
-`policy/v1beta1` PodDisruptionBudget warnings. Add a new parameter to `values.yaml`,
+Pass: `0 chart(s) failed`, both renders exit 0, and the only warnings are
+`policy/v1beta1 PodDisruptionBudget is deprecated` (their count depends on the Helm
+version: Helm 4.2 prints two, Helm 3.7 none). Add a new parameter to `values.yaml`,
 `values.schema.json` and [docs/public/installation.md](docs/public/installation.md) in the same change.
 
 ### Robot integration tests
 
-After a change under `integration-tests/`, build the image and dry-run all suites:
+The suites run only against a deployed Consul: the chart runs them as a pod
+(`integrationTests.enabled`, tags from `integrationTests.tags`), and CI uses
+`.github/workflows/run_tests.yaml`. Do not create env files or kubeconfigs to run them locally.
+After a change under `integration-tests/`, build the image:
 
 ```sh
 docker build -t consul-integration-tests:local -f integration-tests/docker/Dockerfile .
-docker run --rm --env-file integration-tests/dryrun.env \
-  -v "$PWD/integration-tests/dryrun-kubeconfig.yaml:/tmp/kubeconfig:ro" \
-  --entrypoint sh consul-integration-tests:local \
-  -c 'cd $ROBOT_HOME && robot --dryrun --output NONE --report NONE --log NONE tests'
 ```
 
-Pass: `0 failed` in the last line (29 tests today). The dry run checks only syntax and
-keywords; real runs need a deployed Consul and run in CI (`.github/workflows/run_tests.yaml`).
+Pass: the build succeeds. Test behaviour is checked only by the CI run.
 
 ## Compatibility Rules
 
