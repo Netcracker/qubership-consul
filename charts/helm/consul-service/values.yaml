@@ -600,7 +600,7 @@ server:
   # endpoint and is not configurable, but its timing parameters can be tuned here.
   # @type: map
   readinessProbe:
-    initialDelaySeconds: 5
+    initialDelaySeconds: 120
     periodSeconds: 3
     timeoutSeconds: 5
     successThreshold: 1
