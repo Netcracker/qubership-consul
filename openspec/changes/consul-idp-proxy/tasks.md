@@ -18,28 +18,28 @@
 
 ---
 
-## 2. consul-idp-proxy — several IdPs
+## 2. consul-idp-proxy — single IdP
 
-- [x] 2.1 `Provider` list from `OIDC_ISSUERS`, `OIDC_CLIENT_IDS`, `OIDC_INTERNAL_URLS` (singular variables as fallback), alignment checks
-- [x] 2.2 `AuthMethodName(base, index)`; per-IdP method in `/v1/acl/login`
-- [x] 2.3 IdP index in the login and session cookies; `/auth/login?idp=N`; fallback to 0 for an unknown index
-- [x] 2.4 Bearer: pick the IdP by `iss`
+- [x] 2.1 `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_INTERNAL_URL` as single values; a comma- or space-separated list is a configuration error
+- [x] 2.2 One auth method `CONSUL_AUTH_METHOD` in `/v1/acl/login`
+- [x] 2.3 Multi-IdP code removed: `Provider` list, `AuthMethodName`, IdP index in the cookies, `/auth/login?idp=N`
+- [x] 2.4 Bearer: recognize the IdP token by `iss`, other JWTs pass through
 - [x] 2.5 Startup warnings: placeholder client id, unresolved `${…}`, missing CA file
-- [x] 2.6 Tests: `TestSeveralIdPs`, `config_test.go` (aligned lists, singular variables, errors, method names)
+- [x] 2.6 Tests: `TestBearerIssuer`, `config_test.go` (single IdP, missing settings, lists rejected)
 
-> Covers: Several IdPs, Startup
+> Covers: Single IdP, Startup, Bearer Clients
 
 ---
 
 ## 3. ACL Configurator operator
 
-- [x] 3.1 `idpAuthMethodsFromEnv` from `IDP_AUTH_METHODS` JSON, shared username claim and CA
-- [x] 3.2 `EnsureIdpAuthMethods`: create / update / no write via `applyAuthMethod`, joined errors
-- [x] 3.3 `EnsureIdpAuthMethodsWithRetry` as a separate runnable in `main.go`
-- [x] 3.4 Tests: not configured, create, custom claim without CA/audiences, unchanged, changed, missing settings, several issuers, invalid JSON
-- [ ] 3.5 Fix the stale comment in `main.go` (still mentions `IDP_AUTH_METHOD_NAME`)
+- [x] 3.1 `idpAuthMethodFromEnv` from `IDP_AUTH_METHOD_NAME`, `IDP_JWKS_URL`, `IDP_BOUND_ISSUER`, `IDP_BOUND_AUDIENCES`, username claim and CA
+- [x] 3.2 `EnsureIdpAuthMethod`: create / update / no write via `applyAuthMethod`
+- [x] 3.3 `EnsureIdpAuthMethodWithRetry` as a separate runnable in `main.go`
+- [x] 3.4 Tests: not configured, create, custom claim without CA/audiences, unchanged, changed, missing settings
+- [x] 3.5 The comment in `main.go` (`IDP_AUTH_METHOD_NAME`) matches the code again
 
-> Covers: Platform IdP Auth Methods
+> Covers: Platform IdP Auth Method
 
 ---
 
@@ -48,17 +48,17 @@
 - [x] 4.1 `idp-proxy-deployment.yaml`, `idp-proxy-service.yaml`, `idp-proxy-secret.yaml` (only for an explicit `cookieSecret.value`)
 - [x] 4.1a `idp-proxy-rbac.yaml`: ServiceAccount, Role (`get` by name, `create`) and RoleBinding for the proxy-managed key; `lookup` removed
 - [x] 4.2 `ui-ingress.yaml`, `ui-httproute.yaml` point to the proxy when it is deployed
-- [x] 4.3 Helpers: `asList`, `publicUrl`, `enabled`, `caSecret`, `methodName`, `authMethods`, `roleSelector`, `aclJson`
-- [x] 4.4 `idp-proxy-acl.yaml`: `ConsulACL` with the IdP roles, binding rules per method
+- [x] 4.3 Helpers: `publicUrl`, `enabled`, `caSecret`, `jwksUrl`, `boundAudiences`, `roleSelector`, `aclJson`
+- [x] 4.4 `idp-proxy-acl.yaml`: `ConsulACL` with the IdP roles, binding rules of the auth method
 - [x] 4.4a `idpProxy.acl.idpRoles` restored in values and schema, defaults `consul-read` / `consul-admin` (also when the block is missing)
-- [x] 4.5 Operator env `IDP_AUTH_METHODS`, `IDP_USERNAME_CLAIM`, `IDP_JWKS_CA_CERT` (optional Secret)
-- [x] 4.6 `values.yaml`, `values.schema.json`: `enabled: true`, list values, removed `caSecret`, `caSecretKey`
-- [x] 4.7 Render fails for misaligned or empty issuer/client lists
+- [x] 4.5 Operator env `IDP_AUTH_METHOD_NAME`, `IDP_JWKS_URL`, `IDP_BOUND_ISSUER`, `IDP_BOUND_AUDIENCES`, `IDP_USERNAME_CLAIM`, `IDP_JWKS_CA_DIR` (optional Secret)
+- [x] 4.6 `values.yaml`, `values.schema.json`: `enabled: true`, string values `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl`, `consul.jwksUrl`, removed `caSecret`, `caSecretKey`
+- [x] 4.7 Render fails for a list in these values (schema) and for an empty issuer or client (`required`)
 - [x] 4.8 The proxy is not deployed when `consulAclConfigurator.enabled` is false (`consul.idpProxy.enabled`)
 - [x] 4.9a `helm lint` / `helm template`: UI host with defaults, operator disabled, default / custom / empty IdP roles
-- [ ] 4.9 `helm template` with two issuers and with `enabled: false`
+- [ ] 4.9 `helm template` with `enabled: false`
 
-> Covers: Helm Deployment, IdP Roles of the Chart, Chart Settings of the IdP Auth Methods
+> Covers: Helm Deployment, IdP Roles of the Chart, Chart Settings of the IdP Auth Method
 
 ---
 
@@ -75,9 +75,8 @@
 
 ## 6. Verification on a stand
 
-- [x] 6.1 Browser login, `/auth/session`, logout cookies, `/v1/acl/login` with a real Keycloak token (single issuer, manual auth method)
-- [ ] 6.2 Auth method and `ConsulACL` created by the operator from the chart (single issuer)
-- [ ] 6.3 Two issuers: `/auth/login?idp=1`, refresh and logout at the second IdP, Bearer with each issuer
+- [x] 6.1 Browser login, `/auth/session`, logout cookies, `/v1/acl/login` with a real Keycloak token (manual auth method)
+- [ ] 6.2 Auth method and `ConsulACL` created by the operator from the chart
 - [ ] 6.4 Consul token refresh in the browser (~13 min), login form after refresh-token expiry (~29 min idle)
 - [ ] 6.5 Consul token revoked after logout (`ACL not found`)
 - [ ] 6.6 `oidc.internalUrl` mode: `iss` stays external after refresh

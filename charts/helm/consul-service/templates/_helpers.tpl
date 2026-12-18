@@ -388,17 +388,6 @@ Specify the name for Consul ACL Configurator.
 {{- end -}}
 
 {{/*
-A value that can be a list or, for older values files, a single string: always returns a JSON list.
-*/}}
-{{- define "consul.idpProxy.asList" -}}
-    {{- if kindIs "string" . -}}
-        {{- if . -}}{{- list . | toJson -}}{{- else -}}[]{{- end -}}
-    {{- else -}}
-        {{- default (list) . | toJson -}}
-    {{- end -}}
-{{- end -}}
-
-{{/*
 External URL of the Consul UI used by idpProxy: idpProxy.publicUrl, or https://<the first host of ui.ingress.hosts>.
 Empty when neither is set.
 */}}
@@ -437,42 +426,33 @@ Secret with the CA certificate of the IdP (key ca.crt). It is provided by the pl
 {{- define "consul.idpProxy.caSecret" -}}defaultsslcertificate{{- end -}}
 
 {{/*
-Name of the Consul JWT auth method of the IdP with the index (second argument): the base name for the first one,
-<base>-<index> for the others. consul-idp-proxy and the ACL Configurator follow the same rule.
+JWKS URL of the IdP used by the Consul JWT auth method of idpProxy: idpProxy.consul.jwksUrl, or
+<oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs. The internal URL of the realm is preferred, it is
+reachable from the cluster without the CA of the external gateway.
 */}}
-{{- define "consul.idpProxy.methodName" -}}
-    {{- $base := default "platform-idp" (default dict (default dict .root.Values.idpProxy).consul).authMethod -}}
-    {{- if eq (int .index) 0 -}}{{- $base -}}{{- else -}}{{- printf "%s-%d" $base (int .index) -}}{{- end -}}
-{{- end -}}
-
-{{/*
-JSON of the settings of the Consul JWT auth methods of idpProxy, one per issuer: name, JWKS URL, issuer and audiences.
-The JWKS URL is idpProxy.consul.jwksUrl[i], or <internalUrl[i] or issuer[i]>/protocol/openid-connect/certs. The
-audiences are idpProxy.oidc.audiences, or the client of the issuer when the list is empty.
-*/}}
-{{- define "consul.idpProxy.authMethods" -}}
+{{- define "consul.idpProxy.jwksUrl" -}}
     {{- $p := default dict .Values.idpProxy -}}
     {{- $oidc := default dict $p.oidc -}}
     {{- $consul := default dict $p.consul -}}
-    {{- $issuers := include "consul.idpProxy.asList" $oidc.issuer | fromJsonArray -}}
-    {{- $clients := include "consul.idpProxy.asList" $oidc.clientId | fromJsonArray -}}
-    {{- $internals := include "consul.idpProxy.asList" $oidc.internalUrl | fromJsonArray -}}
-    {{- $jwks := include "consul.idpProxy.asList" $consul.jwksUrl | fromJsonArray -}}
-    {{- $methods := list -}}
-    {{- range $i, $issuer := $issuers -}}
-        {{- $url := "" -}}
-        {{- if and (lt $i (len $jwks)) (index $jwks $i) -}}
-            {{- $url = index $jwks $i -}}
-        {{- else -}}
-            {{- $base := $issuer -}}
-            {{- if and (lt $i (len $internals)) (index $internals $i) -}}{{- $base = index $internals $i -}}{{- end -}}
-            {{- $url = printf "%s/protocol/openid-connect/certs" (trimSuffix "/" $base) -}}
-        {{- end -}}
-        {{- $audiences := default (list) $oidc.audiences -}}
-        {{- if and (not $audiences) (lt $i (len $clients)) -}}{{- $audiences = list (index $clients $i) -}}{{- end -}}
-        {{- $methods = append $methods (dict "name" (include "consul.idpProxy.methodName" (dict "root" $ "index" $i)) "jwksUrl" $url "issuer" (trimSuffix "/" $issuer) "audiences" $audiences) -}}
+    {{- if $consul.jwksUrl -}}
+        {{- $consul.jwksUrl -}}
+    {{- else -}}
+        {{- printf "%s/protocol/openid-connect/certs" (trimSuffix "/" (default $oidc.issuer $oidc.internalUrl)) -}}
     {{- end -}}
-    {{- $methods | toJson -}}
+{{- end -}}
+
+{{/*
+Audiences accepted by the Consul JWT auth method of idpProxy (comma-separated): idpProxy.oidc.audiences,
+or the client of the IdP when the list is empty.
+*/}}
+{{- define "consul.idpProxy.boundAudiences" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $oidc := default dict $p.oidc -}}
+    {{- if $oidc.audiences -}}
+        {{- join "," $oidc.audiences -}}
+    {{- else -}}
+        {{- $oidc.clientId -}}
+    {{- end -}}
 {{- end -}}
 
 {{/*
@@ -497,22 +477,18 @@ key-value store), the admin level gets the built-in policy global-management. A 
     {{- $acl := default dict $p.acl -}}
     {{- $idpRoles := dict "read" (list "consul-read") "admin" (list "consul-admin") -}}
     {{- if hasKey $acl "idpRoles" -}}{{- $idpRoles = default dict $acl.idpRoles -}}{{- end -}}
-    {{- $methods := include "consul.idpProxy.authMethods" . | fromJsonArray -}}
+    {{- $method := default "platform-idp" $consul.authMethod -}}
     {{- $policies := list -}}
     {{- $roles := list -}}
     {{- $rules := list -}}
     {{- if $idpRoles.read -}}
         {{- $policies = append $policies (dict "Name" "idp-read-policy" "Description" "Read of the key-value store for the IdP users" "Rules" "key_prefix \"\" { policy = \"read\" }") -}}
         {{- $roles = append $roles (dict "Name" "idp-read" "Description" "Read access of the IdP users" "policy_names" (list "idp-read-policy")) -}}
-        {{- range $methods -}}
-            {{- $rules = append $rules (dict "BindName" "idp-read" "AuthMethod" .name "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.read)) -}}
-        {{- end -}}
+        {{- $rules = append $rules (dict "BindName" "idp-read" "AuthMethod" $method "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.read)) -}}
     {{- end -}}
     {{- if $idpRoles.admin -}}
         {{- $roles = append $roles (dict "Name" "idp-admin" "Description" "Administrators of the IdP users" "policy_names" (list "global-management")) -}}
-        {{- range $methods -}}
-            {{- $rules = append $rules (dict "BindName" "idp-admin" "AuthMethod" .name "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.admin)) -}}
-        {{- end -}}
+        {{- $rules = append $rules (dict "BindName" "idp-admin" "AuthMethod" $method "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.admin)) -}}
     {{- end -}}
     {{- dict "policies" $policies "roles" $roles "bind_rules" $rules | toJson -}}
 {{- end -}}

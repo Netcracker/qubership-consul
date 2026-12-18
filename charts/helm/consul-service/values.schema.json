@@ -4285,47 +4285,25 @@
                     "type": "object",
                     "properties": {
                         "issuer": {
-                            "type": [
-                                "array",
-                                "string"
-                            ],
-                            "default": [
-                                "https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"
-                            ],
+                            "type": "string",
+                            "default": "https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}",
                             "$id": "#/properties/idpProxy/properties/oidc/properties/issuer",
                             "title": "The idpProxy.oidc.issuer schema",
-                            "description": "External OIDC issuers, exactly as in the iss claim of the tokens. One Consul auth method is created per issuer",
-                            "items": {
-                                "type": "string"
-                            }
+                            "description": "External OIDC issuer, exactly as in the iss claim of the tokens"
                         },
                         "clientId": {
-                            "type": [
-                                "array",
-                                "string"
-                            ],
-                            "default": [
-                                "consul-ui"
-                            ],
+                            "type": "string",
+                            "default": "consul-ui",
                             "$id": "#/properties/idpProxy/properties/oidc/properties/clientId",
                             "title": "The idpProxy.oidc.clientId schema",
-                            "description": "Public OIDC clients, one per issuer in the same order: clientId[i] must exist in issuer[i]. consul-ui is a placeholder",
-                            "items": {
-                                "type": "string"
-                            }
+                            "description": "Public OIDC client of the IdP. consul-ui is a placeholder"
                         },
                         "internalUrl": {
-                            "type": [
-                                "array",
-                                "string"
-                            ],
-                            "default": [],
+                            "type": "string",
+                            "default": "",
                             "$id": "#/properties/idpProxy/properties/oidc/properties/internalUrl",
                             "title": "The idpProxy.oidc.internalUrl schema",
-                            "description": "Optional in-cluster base URLs of the realms for server-side calls to the IdPs, in the order of the issuers",
-                            "items": {
-                                "type": "string"
-                            }
+                            "description": "Optional in-cluster base URL of the realm for server-side calls to the IdP"
                         },
                         "audiences": {
                             "type": "array",
@@ -4404,17 +4382,11 @@
                             "description": "Name of the Consul JWT auth method used for /v1/acl/login. It is created by the Consul ACL Configurator operator"
                         },
                         "jwksUrl": {
-                            "type": [
-                                "array",
-                                "string"
-                            ],
-                            "default": [],
+                            "type": "string",
+                            "default": "",
                             "$id": "#/properties/idpProxy/properties/consul/properties/jwksUrl",
                             "title": "The idpProxy.consul.jwksUrl schema",
-                            "description": "JWKS URLs of the IdPs used by Consul, in the order of the issuers. Empty: <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs",
-                            "items": {
-                                "type": "string"
-                            }
+                            "description": "JWKS URL of the IdP used by Consul. Empty: <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs"
                         }
                     },
                     "$id": "#/properties/idpProxy/properties/consul",

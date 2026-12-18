@@ -170,8 +170,14 @@ spec:
             {{- $idpProxy := default dict .Values.idpProxy }}
             {{- if include "consul.idpProxy.enabled" . }}
             {{- $idpOidc := default dict $idpProxy.oidc }}
-            - name: IDP_AUTH_METHODS
-              value: {{ include "consul.idpProxy.authMethods" . | quote }}
+            - name: IDP_AUTH_METHOD_NAME
+              value: {{ default "platform-idp" (default dict $idpProxy.consul).authMethod | quote }}
+            - name: IDP_JWKS_URL
+              value: {{ include "consul.idpProxy.jwksUrl" . | quote }}
+            - name: IDP_BOUND_ISSUER
+              value: {{ trimSuffix "/" (default "" $idpOidc.issuer) | quote }}
+            - name: IDP_BOUND_AUDIENCES
+              value: {{ include "consul.idpProxy.boundAudiences" . | quote }}
             - name: IDP_USERNAME_CLAIM
               value: {{ default "" $idpOidc.usernameClaim | quote }}
             {{- /* Every certificate of the Secret is put into JWKSCACert, whatever the key names. */}}

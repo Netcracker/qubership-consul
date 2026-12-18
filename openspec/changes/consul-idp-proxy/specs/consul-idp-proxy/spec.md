@@ -4,17 +4,16 @@
 
 `consul-idp-proxy` is a stateless authenticating reverse proxy in front of the Consul UI and HTTP API. Users log in at
 the platform IdP; the proxy exchanges the IdP access token for a Consul ACL token through a Consul JWT auth method and
-forwards the requests with `X-Consul-Token`. The session is kept in encrypted cookies. Several IdPs are supported, each
-with its own Consul auth method.
+forwards the requests with `X-Consul-Token`. The session is kept in encrypted cookies. One IdP (one issuer and one
+client) is supported, with one Consul auth method.
 
 ---
 
 ## Terminology
 
-- **IdP / issuer** — an OIDC provider (Keycloak realm) identified by its external issuer URL, equal to the `iss` claim.
-- **provider index** — the position of an issuer in the configured list (`OIDC_ISSUERS`, `idpProxy.oidc.issuer`).
-- **base method name** — `CONSUL_AUTH_METHOD` / `idpProxy.consul.authMethod`, default `platform-idp`.
-- **method name of index N** — the base name for N = 0, `<base>-N` otherwise.
+- **IdP / issuer** — the OIDC provider (Keycloak realm) identified by its external issuer URL, equal to the `iss` claim
+  (`OIDC_ISSUER`, `idpProxy.oidc.issuer`).
+- **auth method** — `CONSUL_AUTH_METHOD` / `idpProxy.consul.authMethod`, default `platform-idp`.
 - **session cookies** — `consul_idp_session`, `consul_idp_refresh`, `consul_idp_token`.
 - **navigation** — a GET/HEAD with `Sec-Fetch-Mode: navigate`, or without that header and with `text/html` in `Accept`.
 
@@ -25,20 +24,20 @@ with its own Consul auth method.
 ### Requirement: Browser Login With Authorization Code and PKCE
 
 The proxy SHALL log a browser user in at the IdP with the authorization code flow and PKCE S256, keeping `state`, the
-PKCE verifier, the return path and the provider index in the encrypted cookie `consul_idp_login` (`Path=/auth/callback`,
+PKCE verifier and the return path in the encrypted cookie `consul_idp_login` (`Path=/auth/callback`,
 10 minutes).
 
 #### Scenario: Login started
 
 - **WHEN** a browser requests `GET /auth/login?return_to=/ui/dc1/kv`
-- **THEN** the proxy SHALL set `consul_idp_login` and answer 302 to the authorization endpoint of IdP 0 with
+- **THEN** the proxy SHALL set `consul_idp_login` and answer 302 to the authorization endpoint of the IdP with
   `response_type=code`, `code_challenge_method=S256` and `redirect_uri=<PUBLIC_URL>/auth/callback`
 
 #### Scenario: Callback with a valid state
 
 - **WHEN** the IdP redirects to `/auth/callback` with a `code` and the `state` of the login cookie
 - **THEN** the proxy SHALL exchange the code with the verifier, verify the access token, call `/v1/acl/login` with the
-  method of the provider index, set the session cookies, clear the login cookie and answer 302 to the return path
+  auth method, set the session cookies, clear the login cookie and answer 302 to the return path
 
 #### Scenario: Callback with a wrong or missing state
 
@@ -181,27 +180,27 @@ IdP logout SHALL be logged and SHALL NOT keep the cookies. A `POST` SHALL be sam
 
 ### Requirement: Bearer Clients
 
-A request with `Authorization: Bearer <JWT>` whose `iss` claim equals a configured issuer SHALL be served without
-cookies: the JWT SHALL be verified by that IdP; the proxy SHALL log in to Consul with the method of that IdP, forward
+A request with `Authorization: Bearer <JWT>` whose `iss` claim equals the configured issuer SHALL be served without
+cookies: the JWT SHALL be verified by the IdP; the proxy SHALL log in to Consul with the auth method, forward
 the request and log the token out after the response. Any other `Authorization` value SHALL be passed through (see
 "Pass-Through of Non-IdP Requests").
 
 #### Scenario: Valid token
 
-- **WHEN** an API client sends a valid JWT of issuer N
-- **THEN** the proxy SHALL call `/v1/acl/login` with the method name of index N and forward the request
+- **WHEN** an API client sends a valid JWT of the issuer
+- **THEN** the proxy SHALL call `/v1/acl/login` with the auth method and forward the request
 
 #### Scenario: Invalid token
 
-- **WHEN** the `iss` of the JWT is a configured issuer and the signature, `exp` or `aud` check fails
+- **WHEN** the `iss` of the JWT is the configured issuer and the signature, `exp` or `aud` check fails
 - **THEN** the proxy SHALL answer 401 with `error="invalid_token"` and SHALL NOT call Consul
 
 ---
 
 ### Requirement: Pass-Through of Non-IdP Requests
 
-The proxy authenticates only the users of the IdPs. A request SHALL be passed to Consul unchanged, except that the
-`Cookie` header is removed, when it carries no session cookie of the proxy, no `Authorization: Bearer` JWT of a
+The proxy authenticates only the users of the IdP. A request SHALL be passed to Consul unchanged, except that the
+`Cookie` header is removed, when it carries no session cookie of the proxy, no `Authorization: Bearer` JWT of the
 configured issuer, and either has its own credentials (`X-Consul-Token`, another `Authorization` value, the `token`
 query parameter) or is not a browser navigation. Consul then decides with its ACLs (`default_policy: deny`), as without
 the proxy. This keeps the services that log in with `applications-k8s-m2m` (or any other auth method) working through
@@ -259,56 +258,49 @@ equals the origin of `PUBLIC_URL`, or, without `Origin`, when `Sec-Fetch-Site` i
 
 ---
 
-### Requirement: Several IdPs
+### Requirement: Single IdP
 
-The proxy SHALL accept a list of issuers with one client per issuer, aligned by index, and SHALL use the method name of
-index N for the tokens of issuer N.
+The proxy SHALL work with exactly one IdP: one issuer, one client and one Consul auth method.
 
-- `OIDC_ISSUERS` and `OIDC_CLIENT_IDS` (comma- or space-separated) SHALL have the same non-zero length.
-- `OIDC_INTERNAL_URLS` (comma-separated) MAY be shorter and MAY contain empty entries; it SHALL NOT be longer.
-- The singular `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_INTERNAL_URL` SHALL be accepted when the plural ones are empty.
-- `OIDC_CLIENT_SECRET`, `OIDC_SCOPES`, `OIDC_AUDIENCES`, `OIDC_CA_FILE`, `USERNAME_CLAIM` SHALL apply to all IdPs.
+- `OIDC_ISSUER` and `OIDC_CLIENT_ID` SHALL be required; `OIDC_INTERNAL_URL` is optional.
+- Each of them SHALL take a single value: a value with a comma or a space SHALL be a configuration error.
+- A trailing `/` of `OIDC_ISSUER` and `OIDC_INTERNAL_URL` SHALL be dropped; both SHALL be absolute URLs.
 
-#### Scenario: Login at the second IdP
+#### Scenario: One IdP configured
 
-- **WHEN** a browser opens `/auth/login?idp=1`
-- **THEN** the proxy SHALL redirect to IdP 1, store index 1 in the login and session cookies, and use IdP 1 and the
-  method `<base>-1` for the callback, refresh, logout and `/v1/acl/login`
+- **WHEN** `OIDC_ISSUER`, `OIDC_CLIENT_ID` and optionally `OIDC_INTERNAL_URL` are set
+- **THEN** the proxy SHALL use that IdP for login, callback, refresh, logout and Bearer clients, and the auth method
+  `CONSUL_AUTH_METHOD` for `/v1/acl/login`
 
-#### Scenario: Unknown IdP index
+#### Scenario: List instead of a value
 
-- **WHEN** `idp` is not a number or is outside the list
-- **THEN** `/auth/login` SHALL answer 400
+- **WHEN** `OIDC_ISSUER`, `OIDC_CLIENT_ID` or `OIDC_INTERNAL_URL` holds several comma- or space-separated values
+- **THEN** the proxy SHALL fail at startup with a configuration error
 
-#### Scenario: Index outside the list after a configuration change
+#### Scenario: Missing settings
 
-- **WHEN** a session cookie carries an index that is no longer configured
-- **THEN** the proxy SHALL use IdP 0 for it
-
-#### Scenario: Misaligned lists
-
-- **WHEN** the numbers of issuers and clients differ, or there are more internal URLs than issuers, or no issuer is set
+- **WHEN** `OIDC_ISSUER` or `OIDC_CLIENT_ID` is empty, or the issuer is not an absolute URL
 - **THEN** the proxy SHALL fail at startup with a configuration error
 
 ---
 
 ### Requirement: Internal IdP URL
 
-When an internal URL is set for an IdP, the proxy SHALL send discovery, token, JWKS and logout requests to it with
+When an internal URL is set for the IdP, the proxy SHALL send discovery, token, JWKS and logout requests to it with
 `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Port` of the external issuer, so that the issuer of the tokens
 stays external. The browser SHALL still be redirected to the external authorization endpoint.
 
 #### Scenario: Refresh via the internal URL
 
-- **WHEN** `OIDC_INTERNAL_URLS` is set for IdP 0
+- **WHEN** `OIDC_INTERNAL_URL` is set
 - **THEN** the token request SHALL go to the internal host with `X-Forwarded-Host` equal to the external issuer host
 
 ---
 
 ### Requirement: Startup
 
-The proxy SHALL retry the OIDC discovery of each IdP (30 attempts, 2 s apart) and fail when it does not succeed. It SHALL
-log a warning when a client id is the chart placeholder `consul-ui`, when an issuer contains an unresolved `${`, when
+The proxy SHALL retry the OIDC discovery of the IdP (30 attempts, 2 s apart) and fail when it does not succeed. It SHALL
+log a warning when the client id is the chart placeholder `consul-ui`, when the issuer contains an unresolved `${`, when
 TLS verification is disabled, and when `OIDC_CA_FILE` does not exist or holds no certificates (the system trust store
 is then used). `OIDC_CA_FILE` MAY be a file or a directory; every certificate (PEM or DER) of every non-hidden file SHALL
 be added to the system trust store, and files without certificates SHALL be ignored with a warning.
@@ -331,7 +323,7 @@ be added to the system trust store, and files without certificates SHALL be igno
 |---|---|
 | `GET /healthz` | 200 |
 | `GET /` | 302 `/ui/` |
-| `GET /auth/login[?idp=N&return_to=…]` | start the login |
+| `GET /auth/login[?return_to=…]` | start the login |
 | `GET /auth/callback` | finish the login |
 | `GET`/`POST /auth/logout` | logout; other methods 405 |
 | `GET /auth/session` | JSON state of the session, runs the per-request logic |
@@ -377,11 +369,11 @@ unchanged.
 - **WHEN** `idpProxy.enabled: false`
 - **THEN** nothing of the proxy SHALL be rendered
 
-#### Scenario: List values
+#### Scenario: Single values
 
-- **WHEN** `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl` or `consul.jwksUrl` is a list or a single string
-- **THEN** the chart SHALL treat a string as a one-element list (an empty string as an empty list); `issuer` and
-  `clientId` of different lengths, an empty `issuer` or more `internalUrl` than `issuer` SHALL fail the render
+- **WHEN** `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl` or `consul.jwksUrl` is set
+- **THEN** the values schema SHALL accept only a string; a list SHALL fail the render, and an empty `issuer` or
+  `clientId` SHALL fail the render with a `required` error
 
 #### Scenario: Cookie key by default
 
@@ -416,9 +408,9 @@ When the proxy is deployed, the chart SHALL create the `ConsulACL` `<fullname>-i
 `idpProxy.acl.idpRoles.read` (default `["consul-read"]`) and `idpProxy.acl.idpRoles.admin` (default `["consul-admin"]`).
 The same defaults SHALL apply when `idpProxy.acl.idpRoles` is missing from the supplied values. For a non-empty list:
 
-- read: policy `idp-read-policy` (`key_prefix "" { policy = "read" }`), role `idp-read` with it, and for every auth
-  method of the IdPs a binding rule `idp-read`;
-- admin: role `idp-admin` with `global-management`, and for every auth method a binding rule `idp-admin`;
+- read: policy `idp-read-policy` (`key_prefix "" { policy = "read" }`), role `idp-read` with it, and a binding rule
+  `idp-read` of the auth method;
+- admin: role `idp-admin` with `global-management`, and a binding rule `idp-admin` of the auth method;
 - the selector of a rule SHALL be `"<r1>" in list.roles or "<r2>" in list.roles …` over the roles of the list.
 
 An empty list SHALL NOT create its level; with both lists empty no `ConsulACL` SHALL be created.
@@ -433,10 +425,10 @@ An empty list SHALL NOT create its level; with both lists empty no `ConsulACL` S
 - **WHEN** `idpProxy.acl.idpRoles.read: [r1, r2]` and `admin: []`
 - **THEN** only the read level SHALL be created, with the selector `"r1" in list.roles or "r2" in list.roles`
 
-#### Scenario: Two issuers
+#### Scenario: Auth method of the rules
 
-- **WHEN** two issuers are configured with the base name `platform-idp`
-- **THEN** the `ConsulACL` SHALL contain four binding rules, two for `platform-idp` and two for `platform-idp-1`
+- **WHEN** `idpProxy.consul.authMethod` has its default
+- **THEN** the `ConsulACL` SHALL contain two binding rules, both with `AuthMethod: platform-idp`
 
 ---
 

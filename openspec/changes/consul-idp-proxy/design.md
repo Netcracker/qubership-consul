@@ -18,7 +18,6 @@ This document records the decisions; the normative requirements are in [specs/](
 - Per-user Consul tokens for the UI and API users, with the permissions of their IdP roles.
 - No change in Consul and no Enterprise features.
 - Horizontal scaling and restarts without logging the users out.
-- Several IdPs (issuers) for one Consul.
 - Zero-configuration deploy on the platform: the defaults work when the UI host and the IdP are standard.
 
 ## Non-Goals
@@ -59,10 +58,10 @@ optional (confidential client).
 
 | Cookie | Content | Lifetime |
 |---|---|---|
-| `consul_idp_session` | subject, username, IdP session id, IdP index, refresh expiry, creation time | refresh expiry or `SESSION_MAX_AGE` |
+| `consul_idp_session` | subject, username, IdP session id, refresh expiry, creation time | refresh expiry or `SESSION_MAX_AGE` |
 | `consul_idp_refresh` | IdP refresh token | same |
 | `consul_idp_token` | Consul SecretID, AccessorID, expiry | token `ExpirationTime` |
-| `consul_idp_login` | state, PKCE verifier, return path, IdP index (`Path=/auth/callback`) | 10 minutes |
+| `consul_idp_login` | state, PKCE verifier, return path (`Path=/auth/callback`) | 10 minutes |
 
 AES-256-GCM with a key from HKDF-SHA256(`COOKIE_SECRET`); the cookie name is the AAD; the expiry is inside the
 ciphertext. `HttpOnly`, `Secure` for https, `SameSite=Lax` (the IdP redirect is a cross-site navigation). The access JWT
@@ -101,35 +100,33 @@ Errors: `invalid_grant` → end session; Consul denies the login → drop the to
 a still valid token → serve with it; without it → 503. The old Consul token is not revoked on refresh (blocking queries
 up to 10 minutes still use it); it expires after `MaxTokenTTL` (15m, set by the operator).
 
-### 5. One JWT auth method per issuer
+### 5. One IdP, one JWT auth method
 
-A Consul JWT auth method has a single `BoundIssuer` and JWKS. Several IdPs therefore mean several methods. The name rule
-is shared by the chart (`consul.idpProxy.methodName`), the operator (from `IDP_AUTH_METHODS`) and the proxy
-(`config.AuthMethodName`): index 0 → the base name (`platform-idp`), index N → `<base>-N`.
+The proxy works with exactly one IdP: `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl` and `consul.jwksUrl` are
+single strings (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_INTERNAL_URL` in the proxy), and one Consul JWT auth method
+`consul.authMethod` (`platform-idp`) validates its tokens. The proxy rejects a comma- or space-separated list at
+startup, the values schema rejects a list at render time.
 
-- Lists `oidc.issuer[i]`, `oidc.clientId[i]`, `oidc.internalUrl[i]`, `consul.jwksUrl[i]` are aligned by index;
-  `issuer` and `clientId` must have the same length, the other two may be shorter or have empty entries.
-- The browser picks the IdP with `/auth/login?idp=N` (default 0); the index goes into the login and session cookies, so
-  refresh, logout and `/v1/acl/login` use the same IdP and method. An index that is out of range after a configuration
-  change falls back to 0 (its tokens then fail validation and the user logs in again).
-- A Bearer client is matched by the unverified `iss` of its JWT; the signature is then checked by that IdP. A JWT of
+- The login always goes to the IdP; the cookies carry no IdP selector.
+- A Bearer client is recognized by the unverified `iss` of its JWT; the signature is then checked by the IdP. A JWT of
   another issuer is passed through (decision 1a).
-- The binding rules of the IdP roles are repeated for every method.
 
-Rejected: one method per Consul with a list of issuers — not supported by Consul.
+Rejected: several IdPs (lists of issuers and clients aligned by index, one auth method `<base>-N` per issuer,
+`/auth/login?idp=N`). It was implemented and then dropped: one issuer and one client are passed
+per installation.
 
-### 6. Auth methods are created by the operator, roles by a ConsulACL
+### 6. The auth method is created by the operator, roles by a ConsulACL
 
-- The operator reads `IDP_AUTH_METHODS` (JSON list `{name, jwksUrl, issuer, audiences}`), `IDP_USERNAME_CLAIM`
-  (default `preferred_username`) and the CA from `IDP_JWKS_CA_DIR` or `IDP_JWKS_CA_CERT` (shared by all methods). Each method: type `jwt`, `RS256`,
+- The operator reads `IDP_AUTH_METHOD_NAME`, `IDP_JWKS_URL`, `IDP_BOUND_ISSUER`, `IDP_BOUND_AUDIENCES`,
+  `IDP_USERNAME_CLAIM` (default `preferred_username`) and the CA from `IDP_JWKS_CA_DIR` or `IDP_JWKS_CA_CERT`. The
+  method: type `jwt`, `RS256`,
   `ClaimMappings {<usernameClaim>: username}`, `ListClaimMappings {/realm_access/roles: roles}`, `MaxTokenTTL` 15m,
   `BoundAudiences` when set. Create when missing, update when different, otherwise no write. A separate runnable with
-  exponential back-off, so an unavailable IdP does not delay `applications-k8s-m2m`. Errors of one method do not stop the
-  others (joined error, retried).
+  exponential back-off, so an unavailable IdP does not delay `applications-k8s-m2m`.
 - The chart creates the `ConsulACL` `<fullname>-idp-roles` (`explicitName: true`) from `idpProxy.acl.idpRoles`
   (defaults `read: [consul-read]`, `admin: [consul-admin]`; the same defaults apply when the block is missing from the
   supplied values): policy `idp-read-policy` (`key_prefix "" read`), roles `idp-read` and `idp-admin`
-  (`global-management`), binding rules `"<role>" in list.roles or …` of each level for every method. An empty list
+  (`global-management`), binding rules `"<role>" in list.roles or …` of each level for the auth method. An empty list
   skips its level; with both empty no `ConsulACL` is created.
 
 Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: operator-managed global": **B**.
@@ -138,12 +135,12 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
 
 - `idpProxy.enabled: true`, but `consul.idpProxy.enabled` is true only when `publicUrl` is known (`idpProxy.publicUrl`
   or `https://<first host of ui.ingress.hosts>`) and `consulAclConfigurator.enabled` is true. Without a UI address there
-  is nothing to log in to, without the operator there are no auth methods and roles; in both cases nothing is deployed
+  is nothing to log in to, without the operator there is no auth method and no roles; in both cases nothing is deployed
   and the UI stays as it was.
 - Default issuer `https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}` (substituted by the deployment tooling) and
   client `consul-ui` (a placeholder; the proxy logs a warning for it and for an unresolved `${…}`).
-- JWKS URL: `consul.jwksUrl[i]`, else `<internalUrl[i] or issuer[i]>/protocol/openid-connect/certs`.
-- Audiences: `oidc.audiences` for all methods, else `[clientId[i]]` per method.
+- JWKS URL: `consul.jwksUrl`, else `<internalUrl or issuer>/protocol/openid-connect/certs`.
+- Audiences: `oidc.audiences`, else `[clientId]`.
 - IdP CA: Secret `defaultsslcertificate` with any key names, mounted `optional: true` as a directory into the proxy
   (`OIDC_CA_FILE`) and the operator (`IDP_JWKS_CA_DIR`). Every certificate (PEM or DER) of every key is used: the proxy
   adds them to the system trust store, the operator puts them into `JWKSCACert` as a PEM bundle. Without certificates
@@ -183,12 +180,10 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
 
 ## Open Questions
 
-- How the IdP is chosen when there are several issuers (today: the first one, `?idp=N` by hand). Kept open until the
-  selection rule is known (login page, host, query from the portal, …).
+- None.
 
 ## Closed Questions
 
-- `audiences` per issuer: kept as is. Without `oidc.audiences` every method is bound to its own `clientId[i]`; an
-  explicit list is shared, which is acceptable because the signature and `iss` are still checked per IdP.
+- Several IdPs: dropped, one issuer and one client per installation (decision 5).
 - A cache for Bearer clients: not needed, the proxy is not expected to get frequent API calls.
 - Cookie key rotation: delete the Secret `<fullname>-idp-proxy-session-key` and restart the pods (see decision 3).

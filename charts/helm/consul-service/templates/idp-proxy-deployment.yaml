@@ -101,19 +101,13 @@ spec:
               value: ":8080"
             - name: PUBLIC_URL
               value: {{ include "consul.idpProxy.publicUrl" . | quote }}
-            {{- $issuers := include "consul.idpProxy.asList" $p.oidc.issuer | fromJsonArray }}
-            {{- $clients := include "consul.idpProxy.asList" $p.oidc.clientId | fromJsonArray }}
-            {{- $internals := include "consul.idpProxy.asList" $p.oidc.internalUrl | fromJsonArray }}
-            {{- if not $issuers }}{{ fail "idpProxy.oidc.issuer must list at least one issuer" }}{{ end }}
-            {{- if ne (len $issuers) (len $clients) }}{{ fail "idpProxy.oidc.clientId must list one client per issuer of idpProxy.oidc.issuer" }}{{ end }}
-            {{- if gt (len $internals) (len $issuers) }}{{ fail "idpProxy.oidc.internalUrl lists more URLs than idpProxy.oidc.issuer" }}{{ end }}
-            - name: OIDC_ISSUERS
-              value: {{ join "," $issuers | quote }}
-            - name: OIDC_CLIENT_IDS
-              value: {{ join "," $clients | quote }}
-            {{- if $internals }}
-            - name: OIDC_INTERNAL_URLS
-              value: {{ join "," $internals | quote }}
+            - name: OIDC_ISSUER
+              value: {{ required "idpProxy.oidc.issuer is required when idpProxy.enabled is true" $p.oidc.issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "idpProxy.oidc.clientId is required when idpProxy.enabled is true" $p.oidc.clientId | quote }}
+            {{- if $p.oidc.internalUrl }}
+            - name: OIDC_INTERNAL_URL
+              value: {{ $p.oidc.internalUrl | quote }}
             {{- end }}
             {{- if $p.oidc.audiences }}
             - name: OIDC_AUDIENCES
