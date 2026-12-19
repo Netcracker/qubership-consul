@@ -66,7 +66,7 @@ spec:
             - name: INTEGRATION_TESTS_SUCCESSFUL_CONDITION_TYPE
               value: "Ready"
             - name: INTEGRATION_TESTS_TIMEOUT
-              value: "{{ .Values.statusProvisioner.integrationTestsTimeout | default 300 }}"
+              value: "{{ .Values.statusProvisioner.integrationTestsTimeout | default 1200 }}"
           {{- end }}
           resources:
             requests:

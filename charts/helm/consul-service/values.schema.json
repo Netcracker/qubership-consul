@@ -4272,7 +4272,7 @@
                 },
                 "integrationTestsTimeout": {
                     "type": "integer",
-                    "default": 300,
+                    "default": 1200,
                     "$id": "#/properties/statusProvisioner/properties/integrationTestsTimeout",
                     "title": "The statusProvisioner.integrationTestsTimeout schema",
                     "description": "The timeout in seconds that the job waits for the integration tests to complete"

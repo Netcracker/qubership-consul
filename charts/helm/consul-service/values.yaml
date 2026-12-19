@@ -2419,7 +2419,7 @@ statusProvisioner:
   dockerImage: ghcr.io/netcracker/qubership-deployment-status-provisioner:main
   lifetimeAfterCompletion: 600
   podReadinessTimeout: 300
-  integrationTestsTimeout: 300
+  integrationTestsTimeout: 1200
   resources:
     requests:
       memory: "50Mi"
