@@ -2343,6 +2343,46 @@ Where:
   Kubernetes 1.17+. Earlier, `failure-domain.beta.kubernetes.io/zone` was used.
 * `role` and `compute` are the sample name and value of the label that defines the region to run Consul server pods.
 
+## Consul IdP Proxy
+
+`idpProxy` deploys `consul-idp-proxy`, a stateless reverse proxy in front of the Consul UI and API. Users log in at the
+platform IdP (Keycloak); the proxy exchanges the IdP JWT for a Consul ACL token through a Consul JWT auth method and adds
+`X-Consul-Token` to the requests. The session lives in encrypted cookies. The UI Ingress or HTTPRoute (`ui.ingress`)
+points to the proxy instead of the Consul UI service.
+
+The proxy is enabled by default, but it is deployed only when the address of the UI is known (`idpProxy.publicUrl` or
+`ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`: the auth method, policies, roles and binding rules are
+created at deploy time by the Consul ACL Configurator operator. The operator creates the auth method when it starts;
+after a restore of Consul or an ACL reset, restart the operator, see
+[Auth Method Not Found After Restore or ACL Reset](troubleshooting.md#auth-method-not-found-after-restore-or-acl-reset).
+
+| Parameter                                        | Default                                                   | Description                                                                                                                                                                                                                                                                                                                                                   |
+|--------------------------------------------------|-----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `idpProxy.enabled`                               | `true`                                                    | Deploy the proxy.                                                                                                                                                                                                                                                                                                                                             |
+| `idpProxy.publicUrl`                             | `""`                                                      | External URL of the Consul UI without a path. Empty: `https://<the first host of ui.ingress.hosts>`. The IdP client must allow the redirect URI `<publicUrl>/auth/callback`.                                                                                                                                                                                  |
+| `idpProxy.oidc.issuer`                           | `"https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"`   | External issuer, exactly as in the `iss` claim of the tokens. `${CLOUD_PUBLIC_HOST}` is substituted by the deployment tooling, not by Helm.                                                                                                                                                                                                                   |
+| `idpProxy.oidc.clientId`                         | `consul-ui`                                               | Public client of the IdP (PKCE S256). `consul-ui` is a placeholder, the client must be created in the IdP.                                                                                                                                                                                                                                                    |
+| `idpProxy.oidc.internalUrl`                      | `""`                                                      | In-cluster URL of the realm for server-side calls to the IdP. Empty: the issuer URL is used.                                                                                                                                                                                                                                                                  |
+| `idpProxy.oidc.audiences`                        | `[]`                                                      | Accepted `aud` values. Empty: the client of the IdP.                                                                                                                                                                                                                                                                                                          |
+| `idpProxy.consul.authMethod`                     | `platform-idp`                                            | Name of the JWT auth method.                                                                                                                                                                                                                                                                                                                                  |
+| `idpProxy.consul.jwksUrl`                        | `""`                                                      | JWKS URL of the IdP used by Consul. Empty: `<internalUrl or issuer>/protocol/openid-connect/certs`.                                                                                                                                                                                                                                                           |
+| `idpProxy.acl.idpRoles.read`                     | `["consul-read"]`                                         | IdP roles with read access to the key-value store (Consul role `idp-read`, policy `idp-read-policy`). Empty: the level is not created.                                                                                                                                                                                                                        |
+| `idpProxy.acl.idpRoles.admin`                    | `["consul-admin"]`                                        | IdP roles with full access (Consul role `idp-admin`, policy `global-management`). Empty: the level is not created.                                                                                                                                                                                                                                            |
+| `idpProxy.cookieSecret.value` / `existingSecret` | `""`                                                      | Key that encrypts the session cookies (at least 32 characters). Empty: the proxy generates a key on the first start and keeps it in the Secret `<fullname>-idp-proxy-session-key`, which is created by the proxy (not by Helm) and survives upgrades and uninstall. To rotate the key, delete that Secret and restart the proxy pods; all users log in again. |
+
+A user with a role from a list gets the access level of the list; a user without any of the roles cannot log in. 
+The CA certificates of the IdP are taken from the Secret `defaultsslcertificate`: every key of the Secret is used,
+whatever its name (PEM with one or several certificates, or DER), and the certificates are added to the system trust
+store. The Secret is optional and is not a deploy parameter.
+
+A user opens `/auth/login` to log in at the IdP. API clients can send `Authorization: Bearer <JWT>` of the IdP: the
+proxy recognizes it by the `iss` claim.
+
+Only the IdP users are authenticated by the proxy. Any other request — a service with its own Consul token (for example
+from `applications-k8s-m2m`) in `X-Consul-Token`, `Authorization` or `?token=`, a `/v1/acl/login` call, an API call
+without a token — is passed to Consul unchanged, so the services keep working through the Ingress as before. Consul
+checks such requests with its ACLs; make sure that the anonymous token has no rights.
+
 ## Consul Authentication Method
 
 To communicate with secured Consul (ACLs enabled) API each client service should log in to Consul via Consul

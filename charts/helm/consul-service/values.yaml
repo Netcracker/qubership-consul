@@ -2414,6 +2414,98 @@ consulAclConfigurator:
     schedule: "0 0 * * *"
     securityContext: { }
 
+# Authenticating reverse proxy in front of the Consul UI and API (consul-idp-proxy).
+# Users log in at the platform IdP; the proxy exchanges the IdP JWT for a Consul ACL token through the Consul
+# JWT auth method and injects X-Consul-Token. The session is kept in encrypted cookies, the proxy is stateless.
+# When enabled, the UI Ingress / HTTPRoute (ui.ingress) point to the proxy instead of the Consul UI service.
+# The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles (acl.idpRoles) are
+# created at deploy time by the Consul ACL Configurator operator.
+#
+# The proxy is deployed by default, but only when the address of the UI is known (publicUrl or ui.ingress.hosts) and
+# the Consul ACL Configurator is enabled (consulAclConfigurator.enabled); set enabled: false to keep the UI without it.
+idpProxy:
+  enabled: true
+  dockerImage: ghcr.io/netcracker/qubership-consul-idp-proxy:main
+  replicas: 2
+  # External URL of the Consul UI without a path. Empty: https://<the first host of ui.ingress.hosts>.
+  # The IdP client must allow the redirect URI <publicUrl>/auth/callback.
+  publicUrl: ""
+  oidc:
+    # External issuer, exactly as in the "iss" claim, for example https://<gateway>/auth/realms/<realm>.
+    # The variable ${CLOUD_PUBLIC_HOST} is substituted by the deployment tooling, not by Helm.
+    issuer: "https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"
+    # Client of the IdP (a public client with PKCE S256). The default is a placeholder, the client must be created in
+    # the IdP or the value set to the real name.
+    clientId: "consul-ui"
+    # Internal URL of the realm used by the proxy for discovery, token, JWKS and logout requests, for example
+    # http://identity-provider.<namespace>:8080/auth/realms/<realm>. The proxy sends the external X-Forwarded-* headers,
+    # so the issuer of the tokens stays external. Empty: the proxy calls the issuer URL.
+    internalUrl: ""
+    # Accepted "aud" values. Empty: the proxy does not check them, Consul does (BoundAudiences).
+    audiences: []
+    scopes: "openid profile email"
+    # Claim with the username. When the claim is missing, "sub" is used.
+    usernameClaim: ""
+    # Development only: do not verify the TLS certificate of the IdP.
+    insecureSkipVerify: false
+    # Only for a confidential client: the existing Secret and the key (default client-secret).
+    clientSecret:
+      existingSecret: ""
+      existingSecretKey: ""
+  consul:
+    # Consul HTTP API. Empty: the Consul server service of this release (https with the server CA when
+    # global.tls.httpsOnly is true).
+    addr: ""
+    # JWT auth method used for /v1/acl/login. It is created by the Consul ACL Configurator operator from the oidc
+    # settings: issuer, audiences (the clientId when empty), usernameClaim and the CA from the Secret defaultsslcertificate.
+    authMethod: "platform-idp"
+    # JWKS URL of the IdP used by Consul to verify the tokens. Empty:
+    # <oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs.
+    jwksUrl: ""
+  # IdP roles (the realm roles of the token) that get access to Consul. The chart creates the policies, the Consul roles
+  # and the binding rules for them. A user with a role from a list gets the access level of the list; the access of the
+  # roles is added up. A user without any of the roles cannot log in. Leave a list empty to not create its level.
+  acl:
+    idpRoles:
+      # Read of the key-value store (policy idp-read-policy: key_prefix "" { policy = "read" }), Consul role idp-read.
+      read: ["consul-read"]
+      # Full access, the built-in policy global-management, Consul role idp-admin.
+      admin: ["consul-admin"]
+  # The key that encrypts the cookies, at least 32 characters, shared by all replicas.
+  # Use an existing Secret or set the value. When both are empty, the proxy generates a random key on the first start
+  # and keeps it in the Secret <fullname>-idp-proxy-session-key (created by the proxy, not by Helm, so it survives
+  # upgrades, helm template based deployments and uninstall). Delete that Secret and restart the proxy to rotate the key;
+  # all users then log in again.
+  cookieSecret:
+    value: ""
+    existingSecret: ""
+    existingSecretKey: ""
+  # Send the user to the IdP login form when the refresh token expires sooner than this.
+  refreshTokenLoginBefore: 1m
+  # Get a new Consul token when the current one expires sooner than this. Must be well below the MaxTokenTTL of the
+  # auth method, otherwise the token is renewed on every request.
+  consulTokenRefreshBefore: 2m
+  # Hard limit of the session regardless of the IdP.
+  sessionMaxAge: 12h
+  # debug, info, warn, error
+  logLevel: info
+  # Additional environment variables of the proxy, a map name: value.
+  extraEnv: {}
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  # When empty, a preferred anti-affinity spreads the replicas across nodes.
+  affinity: {}
+  tolerations: []
+  nodeSelector: {}
+  priorityClassName: ""
+  extraLabels: {}
+  securityContext: {}
+
 statusProvisioner:
   enabled: true
   dockerImage: ghcr.io/netcracker/qubership-deployment-status-provisioner:main

@@ -21,6 +21,7 @@ The following topics are covered in this chapter:
   * [Consul and NFS](#consul-and-nfs)
 * [ACL Issues](#acl-issues)
   * [Reset ACL](#reset-acl)
+  * [Auth Method Not Found After Restore or ACL Reset](#auth-method-not-found-after-restore-or-acl-reset)
 * [Full backup](#full-backup)
   * [Multiple datacenters configuration](#multiple-datacenters-configuration)
 * [Velero](#velero)
@@ -351,6 +352,55 @@ echo 13 >> /consul/data/acl-bootstrap-reset
 ```
 
 After resetting the ACL system, you can recreate the bootstrap token or re-install Consul Cluster.
+
+## Auth Method Not Found After Restore or ACL Reset
+
+The Consul ACL Configurator creates its auth methods only when the operator starts (on the leader pod):
+
+* `applications-k8s-m2m`, the JWT auth method of the client services;
+* `platform-idp` (`idpProxy.consul.authMethod`), the JWT auth method of the Consul IdP Proxy, when the proxy is enabled.
+
+The operator does not watch the methods after that. If a method disappears from Consul, it is not created again until
+the operator restarts. This happens when:
+
+* Consul is restored from a backup or a Velero snapshot taken before the method was created;
+* the ACL system is reset or bootstrapped again (see [Reset ACL](#reset-acl));
+* the method is deleted manually through the API, CLI or UI.
+
+Consul deletes the binding rules of a method together with the method, so the roles from ConsulACL resources are not
+granted either.
+
+Symptoms:
+
+* Client services fail to log in, for example
+  `consul login -method=applications-k8s-m2m ...` returns `ACL not found` or `auth method not found`.
+  Tokens issued earlier keep working until they expire; new pods and new logins fail.
+* Users of the Consul UI get the `Login failed` page after the IdP login.
+* The status of ConsulACL resources shows `auth method "<name>" does not exist`, and the operator log contains
+  `can not apply a bind rule`.
+
+To check that the methods exist, run from any Consul server pod:
+
+```bash
+curl -s -H "X-Consul-Token: <CONSUL_BOOTSTRAP_ACL_TOKEN>" <CONSUL_URL>/v1/acl/auth-methods
+```
+
+To resolve the issue, restart the operator:
+
+```bash
+kubectl rollout restart deployment <CONSUL_FULLNAME>-acl-configurator-operator -n <NAMESPACE>
+```
+
+On start, the operator creates the auth methods again and reconciles all ConsulACL resources, so the binding rules
+are restored. Check the operator log for `Auth method applications-k8s-m2m ensured successfully` and
+`Auth method platform-idp ensured successfully`.
+
+Where:
+
+  * `<CONSUL_FULLNAME>` is the fullname of Consul. For example, `consul`.
+  * `<NAMESPACE>` is the namespace of Consul.
+  * `<CONSUL_BOOTSTRAP_ACL_TOKEN>` is the Consul bootstrap ACL token that can be found in corresponding secret.
+  * `<CONSUL_URL>` is the URL for Consul with protocol and port. For example, `http://consul-server:8500`.
 
 # Full backup
 

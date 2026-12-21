@@ -111,6 +111,8 @@ spec:
             {{- if .Values.consulAclConfigurator.enabled }}
             - name: CONSUL_ACL_CONFIGURATOR_HOST
               value: {{ template "consul-acl-configurator.name" . }}-operator
+            - name: CONSUL_ACL_CONFIGURATOR_JWKS_PROXY_HOST
+              value: {{ template "consul-acl-configurator.name" . }}-jwks-proxy
             {{- end }}
             {{- if .Values.backupDaemon.s3.enabled }}
             - name: S3_ENABLED

@@ -268,6 +268,7 @@ Calculates resources that should be monitored during deployment by Deployment St
     {{- end }}
     {{- if .Values.consulAclConfigurator.enabled }}
     {{- printf "Deployment %s-operator, " (include "consul-acl-configurator.name" .) -}}
+    {{- printf "Deployment %s-jwks-proxy, " (include "consul-acl-configurator.name" .) -}}
     {{- end }}
     {{ if eq (include "consul.enableDisasterRecovery" .) "true" }}
     {{- printf "Deployment %s-disaster-recovery, " (include "consul.fullname" .) -}}
@@ -388,6 +389,112 @@ Specify the name for Consul ACL Configurator.
 {{- end -}}
 
 {{/*
+External URL of the Consul UI used by idpProxy: idpProxy.publicUrl, or https://<the first host of ui.ingress.hosts>.
+Empty when neither is set.
+*/}}
+{{- define "consul.idpProxy.publicUrl" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $hosts := default (list) .Values.ui.ingress.hosts -}}
+    {{- if $p.publicUrl -}}
+        {{- trimSuffix "/" $p.publicUrl -}}
+    {{- else if $hosts -}}
+        {{- $first := first $hosts -}}
+        {{- $host := ternary $first.host $first (kindIs "map" $first) -}}
+        {{- if $host -}}{{- printf "https://%s" $host -}}{{- end -}}
+    {{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the IdP proxy is deployed: idpProxy.enabled, the address of the UI is known and the Consul ACL Configurator
+is enabled. The proxy is enabled by default, but there is nothing to log in to without the UI address, and without the
+operator there are no auth methods and roles to log in with, so such an installation is left as it was.
+*/}}
+{{- define "consul.idpProxy.enabled" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $acl := default dict .Values.consulAclConfigurator -}}
+    {{- if and $p.enabled $acl.enabled (include "consul.idpProxy.publicUrl" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Secret in which the IdP proxy keeps its generated cookie key when no key is given in idpProxy.cookieSecret. It is
+created by the proxy, not by Helm, so its value does not depend on Helm lookup (helm template, GitOps tools).
+*/}}
+{{- define "consul.idpProxy.sessionKeySecret" -}}{{- printf "%s-idp-proxy-session-key" (include "consul.fullname" .) -}}{{- end -}}
+
+{{/*
+Secret with the CA certificate of the IdP (key ca.crt). It is provided by the platform and is not a deploy parameter.
+*/}}
+{{- define "consul.idpProxy.caSecret" -}}defaultsslcertificate{{- end -}}
+
+{{/*
+JWKS URL of the IdP used by the Consul JWT auth method of idpProxy: idpProxy.consul.jwksUrl, or
+<oidc.internalUrl or oidc.issuer>/protocol/openid-connect/certs. The internal URL of the realm is preferred, it is
+reachable from the cluster without the CA of the external gateway.
+*/}}
+{{- define "consul.idpProxy.jwksUrl" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $oidc := default dict $p.oidc -}}
+    {{- $consul := default dict $p.consul -}}
+    {{- if $consul.jwksUrl -}}
+        {{- $consul.jwksUrl -}}
+    {{- else -}}
+        {{- printf "%s/protocol/openid-connect/certs" (trimSuffix "/" (default $oidc.issuer $oidc.internalUrl)) -}}
+    {{- end -}}
+{{- end -}}
+
+{{/*
+Audiences accepted by the Consul JWT auth method of idpProxy (comma-separated): idpProxy.oidc.audiences,
+or the client of the IdP when the list is empty.
+*/}}
+{{- define "consul.idpProxy.boundAudiences" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $oidc := default dict $p.oidc -}}
+    {{- if $oidc.audiences -}}
+        {{- join "," $oidc.audiences -}}
+    {{- else -}}
+        {{- $oidc.clientId -}}
+    {{- end -}}
+{{- end -}}
+
+{{/*
+Selector of a Consul binding rule: the user has any of the IdP roles passed as a list.
+*/}}
+{{- define "consul.idpProxy.roleSelector" -}}
+    {{- $parts := list -}}
+    {{- range . -}}
+        {{- $parts = append $parts (printf "%s in list.roles" (toJson .)) -}}
+    {{- end -}}
+    {{- join " or " $parts -}}
+{{- end -}}
+
+{{/*
+JSON of the ConsulACL resource of idpProxy: the policies, roles and binding rules of the IdP roles listed in
+idpProxy.acl.idpRoles (default consul-read and consul-admin). The read level gets the policy idp-read-policy (read of the
+key-value store), the admin level gets the built-in policy global-management. A level without IdP roles is not created.
+*/}}
+{{- define "consul.idpProxy.aclJson" -}}
+    {{- $p := default dict .Values.idpProxy -}}
+    {{- $consul := default dict $p.consul -}}
+    {{- $acl := default dict $p.acl -}}
+    {{- $idpRoles := dict "read" (list "consul-read") "admin" (list "consul-admin") -}}
+    {{- if hasKey $acl "idpRoles" -}}{{- $idpRoles = default dict $acl.idpRoles -}}{{- end -}}
+    {{- $method := default "platform-idp" $consul.authMethod -}}
+    {{- $policies := list -}}
+    {{- $roles := list -}}
+    {{- $rules := list -}}
+    {{- if $idpRoles.read -}}
+        {{- $policies = append $policies (dict "Name" "idp-read-policy" "Description" "Read of the key-value store for the IdP users" "Rules" "key_prefix \"\" { policy = \"read\" }") -}}
+        {{- $roles = append $roles (dict "Name" "idp-read" "Description" "Read access of the IdP users" "policy_names" (list "idp-read-policy")) -}}
+        {{- $rules = append $rules (dict "BindName" "idp-read" "AuthMethod" $method "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.read)) -}}
+    {{- end -}}
+    {{- if $idpRoles.admin -}}
+        {{- $roles = append $roles (dict "Name" "idp-admin" "Description" "Administrators of the IdP users" "policy_names" (list "global-management")) -}}
+        {{- $rules = append $rules (dict "BindName" "idp-admin" "AuthMethod" $method "Selector" (include "consul.idpProxy.roleSelector" $idpRoles.admin)) -}}
+    {{- end -}}
+    {{- dict "policies" $policies "roles" $roles "bind_rules" $rules | toJson -}}
+{{- end -}}
+
+{{/*
 Specify the name for Consul integration tests runner.
 */}}
 {{- define "consul-integration-tests.name" -}}
@@ -468,6 +575,13 @@ Find a Deployment Status Provisioner image in various places.
 
 {{- define "remove-tokens.image" -}}
     {{- printf "%s" .Values.consulAclConfigurator.removeTokens.dockerImage -}}
+{{- end -}}
+
+{{/*
+Image of consul-idp-proxy. A wrapper chart may redefine it (for example to take the image from the deploy descriptor).
+*/}}
+{{- define "consul-idp-proxy.image" -}}
+    {{- printf "%s" .Values.idpProxy.dockerImage -}}
 {{- end -}}
 
 {{/*

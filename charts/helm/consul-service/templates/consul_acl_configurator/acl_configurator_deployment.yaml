@@ -65,6 +65,12 @@ spec:
             items:
               - key: {{ $aclBootstrapSecretKey }}
                 path: CONSUL_ACL_BOOTSTRAP_TOKEN
+        {{- if include "consul.idpProxy.enabled" . }}
+        - name: idp-ca
+          secret:
+            secretName: {{ include "consul.idpProxy.caSecret" . }}
+            optional: true
+        {{- end }}
       {{- if not (eq (include "openshift.enabled" .) "true") }}
       securityContext:
         {{- include "consul.globalPodSecurityContext" . | nindent 8 }}
@@ -124,6 +130,11 @@ spec:
             - name: consul-acl-configurator-pod-secrets
               mountPath: {{ $aclConfiguratorPodSecretsMount }}
               readOnly: true
+            {{- if include "consul.idpProxy.enabled" . }}
+            - name: idp-ca
+              mountPath: /etc/consul-acl-configurator/idp-ca
+              readOnly: true
+            {{- end }}
           env:
             - name: JWKS_URL
               value: "http://{{ template "consul-acl-configurator.name" . }}-jwks-proxy:8080/openid/v1/jwks"
@@ -155,6 +166,24 @@ spec:
               value: {{ default "applications-k8s-m2m" .Values.consulAclConfigurator.authMethod | quote }}
             - name: CONSUL_LEGACY_AUTH_METHODS
               value: {{ join "," (default (list) .Values.consulAclConfigurator.legacyAuthMethods) | quote }}
+            {{- /* The JWT auth method of the platform IdP is created by the operator when idpProxy is enabled. */}}
+            {{- $idpProxy := default dict .Values.idpProxy }}
+            {{- if include "consul.idpProxy.enabled" . }}
+            {{- $idpOidc := default dict $idpProxy.oidc }}
+            - name: IDP_AUTH_METHOD_NAME
+              value: {{ default "platform-idp" (default dict $idpProxy.consul).authMethod | quote }}
+            - name: IDP_JWKS_URL
+              value: {{ include "consul.idpProxy.jwksUrl" . | quote }}
+            - name: IDP_BOUND_ISSUER
+              value: {{ trimSuffix "/" (default "" $idpOidc.issuer) | quote }}
+            - name: IDP_BOUND_AUDIENCES
+              value: {{ include "consul.idpProxy.boundAudiences" . | quote }}
+            - name: IDP_USERNAME_CLAIM
+              value: {{ default "" $idpOidc.usernameClaim | quote }}
+            {{- /* Every certificate of the Secret is put into JWKSCACert, whatever the key names. */}}
+            - name: IDP_JWKS_CA_DIR
+              value: /etc/consul-acl-configurator/idp-ca
+            {{- end }}
             - name: RECONCILE_PERIOD_SECONDS
               value: {{ default "100" .Values.consulAclConfigurator.reconcilePeriod | quote }}
             - name: API_GROUP
