@@ -268,6 +268,7 @@ Calculates resources that should be monitored during deployment by Deployment St
     {{- end }}
     {{- if .Values.consulAclConfigurator.enabled }}
     {{- printf "Deployment %s-operator, " (include "consul-acl-configurator.name" .) -}}
+    {{- printf "Deployment %s-jwks-proxy, " (include "consul-acl-configurator.name" .) -}}
     {{- end }}
     {{ if eq (include "consul.enableDisasterRecovery" .) "true" }}
     {{- printf "Deployment %s-disaster-recovery, " (include "consul.fullname" .) -}}
