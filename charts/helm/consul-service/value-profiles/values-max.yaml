@@ -4,6 +4,8 @@ global:
   tls:
     enabled: true
     enableAutoEncrypt: true
+    certManager:
+      enabled: true
   acls:
     manageSystemACLs: true
     createReplicationToken: true
@@ -32,12 +34,6 @@ server:
     - node-3
 client:
   enabled: true
-  tls:
-    certificates:
-      # To render the client TLS secret.
-      crt: ZmFrZS1jcnQ=
-      key: ZmFrZS1rZXk=
-      ca: ZmFrZS1jYQ==
 ui:
   enabled: true
   service:
