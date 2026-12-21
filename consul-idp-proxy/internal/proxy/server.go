@@ -189,7 +189,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Method == http.MethodPost && !s.sameOrigin(r) {
+	// A GET from another site or another application of the domain (<img src>, a link) must not log the
+	// user out. A typed URL sends Sec-Fetch-Site: none, the pages of the proxy send same-origin; old
+	// browsers send nothing.
+	site := r.Header.Get("Sec-Fetch-Site")
+	if (r.Method == http.MethodPost && !s.sameOrigin(r)) ||
+		(r.Method == http.MethodGet && site != "" && site != "none" && site != "same-origin") {
 		writeError(w, http.StatusForbidden, "cross-origin request rejected")
 		return
 	}
@@ -301,7 +306,13 @@ func (s *Server) ensure(w http.ResponseWriter, r *http.Request) state {
 		s.endSession(w, r, err.Error())
 		return state{outcome: outcomeExpired, err: err}
 	case errors.Is(err, consul.ErrLoginDenied):
-		s.clearCookie(w, cookieToken, "/")
+		// The user has lost the Consul role in the IdP. The session is ended completely, like on the
+		// first login: otherwise every request would refresh at the IdP and log in to Consul again.
+		rt := rd.Token
+		if tokens != nil && tokens.RefreshToken != "" {
+			rt = tokens.RefreshToken // the IdP may have rotated it and revoked the old one
+		}
+		s.denySession(w, r, rt, sess.Username, err)
 		return state{outcome: outcomeDenied, sess: sess, err: err}
 	case haveTok:
 		// The IdP or Consul is temporarily unavailable but the current Consul token is still valid.
@@ -379,6 +390,19 @@ func (s *Server) writeEstablishError(w http.ResponseWriter, r *http.Request, err
 	}
 }
 
+// denySession ends the session of a user who has no Consul role any more: the obsolete Consul token,
+// the IdP session (so the user can log in as somebody else) and all session cookies.
+func (s *Server) denySession(w http.ResponseWriter, r *http.Request, refreshToken, username string, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), callTimeout)
+	defer cancel()
+	s.log.Info("consul login denied, session ended", "username", username, "error", err)
+	s.revokeConsulToken(ctx, r)
+	if lerr := s.idp.Logout(ctx, refreshToken); lerr != nil {
+		s.log.Warn("IdP logout failed", "error", lerr)
+	}
+	s.clearSession(w)
+}
+
 // endSession removes the obsolete Consul token and all session cookies.
 func (s *Server) endSession(w http.ResponseWriter, r *http.Request, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), callTimeout)
@@ -427,6 +451,10 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, "", "authentication required")
 		return
 	case outcomeDenied:
+		if isNavigation(r) {
+			writeHTML(w, http.StatusForbidden, fmt.Sprintf("No Consul role is mapped to the user %q.", st.sess.Username), true)
+			return
+		}
 		writeError(w, http.StatusForbidden, "no Consul role is mapped to this user")
 		return
 	default:

@@ -2148,7 +2148,9 @@ points to the proxy instead of the Consul UI service.
 
 The proxy is enabled by default, but it is deployed only when the address of the UI is known (`idpProxy.publicUrl` or
 `ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`: the auth method, policies, roles and binding rules are
-created at deploy time by the Consul ACL Configurator operator.
+created at deploy time by the Consul ACL Configurator operator. The operator creates the auth method when it starts;
+after a restore of Consul or an ACL reset, restart the operator, see
+[Auth Method Not Found After Restore or ACL Reset](troubleshooting.md#auth-method-not-found-after-restore-or-acl-reset).
 
 | Parameter                                        | Default                                                   | Description                                                                                                                                                                                                                                                                                                                                                   |
 |--------------------------------------------------|-----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|

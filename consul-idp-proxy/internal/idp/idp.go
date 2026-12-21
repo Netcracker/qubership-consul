@@ -128,8 +128,10 @@ func New(ctx context.Context, o Options) (*Client, error) {
 		now:       time.Now,
 	}
 	c.verifier = gooidc.NewVerifier(o.Issuer, keySet, &gooidc.Config{
-		SkipClientIDCheck:    true, // aud is checked against Audiences in Verify
-		SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"},
+		SkipClientIDCheck: true, // aud is checked against Audiences in Verify
+		// The same algorithms as JWTSupportedAlgs of the Consul auth method created by the ACL Configurator:
+		// a token the proxy accepts must not be rejected by Consul with a misleading 403.
+		SupportedSigningAlgs: []string{"RS256"},
 		Now:                  func() time.Time { return time.Now().Add(-skew) },
 	})
 	return c, nil

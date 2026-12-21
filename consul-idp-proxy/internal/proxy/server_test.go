@@ -622,12 +622,77 @@ func TestNoRoleMapped(t *testing.T) {
 	}
 }
 
+// The Consul role is taken away while the session is alive: the session is ended completely, so the
+// next requests do not refresh at the IdP and log in to Consul again.
+func TestRoleRevokedEndsSession(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.idp.mu.Lock()
+	h.idp.user = "nobody" // the IdP now issues tokens that Consul rejects
+	h.idp.mu.Unlock()
+	delete(h.jar, cookieToken) // the Consul token expired
+
+	resp := h.get("/v1/kv/demo", false)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", resp.StatusCode)
+	}
+	if h.idp.logouts.Load() != 1 {
+		t.Fatal("the IdP session must be ended")
+	}
+	if len(h.jar) != 0 {
+		t.Fatalf("session cookies must be cleared, left: %v", h.jar)
+	}
+
+	// The UI keeps polling: without the cookies the request is passed to Consul as anonymous (Consul ACL
+	// decides), there are no more refreshes and Consul logins.
+	refreshes, logins := h.idp.refreshes.Load(), h.consul.logins.Load()
+	h.get("/v1/kv/demo", false)
+	if h.idp.refreshes.Load() != refreshes || h.consul.logins.Load() != logins {
+		t.Fatal("a denied session must not refresh at the IdP or log in to Consul again")
+	}
+}
+
+func TestRoleRevokedNavigationShowsPage(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.idp.mu.Lock()
+	h.idp.user = "nobody"
+	h.idp.mu.Unlock()
+	delete(h.jar, cookieToken)
+
+	resp := h.get("/ui/services", true)
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("expected the HTML access denied page, got %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+}
+
 func TestCallbackRejectsBadState(t *testing.T) {
 	h := newHarness(t)
 	resp := h.get("/auth/login", true)
 	code, _ := h.idp.authorize(t, resp.Header.Get("Location"))
 	if resp := h.get("/auth/callback?code="+code+"&state=forged", true); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", resp.StatusCode)
+	}
+}
+
+// A GET /auth/logout from another site (<img src>) must not end the session; a typed URL does.
+func TestLogoutRejectsCrossSiteGet(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	for _, site := range []string{"cross-site", "same-site"} {
+		req := httptest.NewRequest(http.MethodGet, publicURL+"/auth/logout", nil)
+		req.Header.Set("Sec-Fetch-Site", site)
+		if resp := h.do(req); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s logout: expected 403, got %d", site, resp.StatusCode)
+		}
+	}
+	if h.idp.logouts.Load() != 0 || len(h.jar) == 0 {
+		t.Fatal("the session must be kept")
+	}
+	req := httptest.NewRequest(http.MethodGet, publicURL+"/auth/logout", nil)
+	req.Header.Set("Sec-Fetch-Site", "none")
+	if resp := h.do(req); resp.StatusCode != http.StatusOK || h.idp.logouts.Load() != 1 {
+		t.Fatalf("typed URL logout: %d, IdP logouts %d", resp.StatusCode, h.idp.logouts.Load())
 	}
 }
 

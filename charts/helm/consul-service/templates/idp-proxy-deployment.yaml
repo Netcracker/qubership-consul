@@ -109,10 +109,10 @@ spec:
             - name: OIDC_INTERNAL_URL
               value: {{ $p.oidc.internalUrl | quote }}
             {{- end }}
-            {{- if $p.oidc.audiences }}
+            # The same audiences as BoundAudiences of the Consul auth method (the clientId when the list is empty):
+            # a token with another aud is rejected by the proxy with a clear error, not by Consul with a 403.
             - name: OIDC_AUDIENCES
-              value: {{ join "," $p.oidc.audiences | quote }}
-            {{- end }}
+              value: {{ include "consul.idpProxy.boundAudiences" . | quote }}
             {{- if $p.oidc.scopes }}
             - name: OIDC_SCOPES
               value: {{ $p.oidc.scopes | quote }}
