@@ -44,8 +44,9 @@ ui:
     enabled: true
   ingress:
     enabled: true
-    hosts:
-      - host: consul.example.com
+  envoyGateway:
+    enabled: true
+    host: consul.example.com
 syncCatalog:
   enabled: true
 connectInject:
@@ -86,5 +87,6 @@ integrationTests:
     aclToken: example-acl-token
   atpReport:
     enabled: true
-PAAS_PLATFORM: OPENSHIFT
+PAAS_PLATFORM: KUBERNETES
+GATEWAY_SYSTEM_TYPE: gateway-api-default
 ENABLE_PRIVILEGED_PSS: true
