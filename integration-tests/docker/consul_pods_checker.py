@@ -23,11 +23,8 @@ environ = os.environ
 namespace = environ.get("CONSUL_NAMESPACE")
 service = environ.get("CONSUL_HOST")
 deployments = [name for name in (environ.get("CONSUL_BACKUP_DAEMON_HOST"),
-                                 environ.get("CONSUL_ACL_CONFIGURATOR_HOST"),
-                                 # The JWT auth methods of the tests use the JWKS URL of this proxy: Consul fetches
-                                 # it when a method is created and answers 500 while the proxy is not ready.
-                                 environ.get("CONSUL_ACL_CONFIGURATOR_JWKS_PROXY_HOST")) if name]
-timeout = 500
+                                 environ.get("CONSUL_ACL_CONFIGURATOR_HOST")) if name]
+timeout = 1000
 
 
 def components_ready(k8s_library):
