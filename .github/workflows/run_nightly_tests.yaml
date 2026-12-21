@@ -9,10 +9,10 @@ on:
 
 jobs:
   Nightly-Consul-Pipeline:
-    uses: Netcracker/qubership-test-pipelines/.github/workflows/consul.yaml@df5060a6cd932b5560c285d00307d7792f056c0d # v1.17.1
+    uses: Netcracker/qubership-test-pipelines/.github/workflows/consul.yaml@47f21b45831991a2bf46eb82db1da26e6b748761 # v1.21.2
     with:
       service_branch: 'main'
-      pipeline_branch: 'df5060a6cd932b5560c285d00307d7792f056c0d' # v1.17.1 renovate: depName=Netcracker/qubership-test-pipelines
+      pipeline_branch: '47f21b45831991a2bf46eb82db1da26e6b748761' # v1.21.2 renovate: depName=Netcracker/qubership-test-pipelines
       scope: 'nightly'
       allure: true
       verify_timeout_minutes: 30
