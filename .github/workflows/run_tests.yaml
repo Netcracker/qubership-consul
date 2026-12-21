@@ -39,10 +39,10 @@ jobs:
           poll-interval: 20
   Consul-Pipeline:
     needs: Wait-for-images
-    uses: Netcracker/qubership-test-pipelines/.github/workflows/consul.yaml@fix/disable_proxy_consul
+    uses: Netcracker/qubership-test-pipelines/.github/workflows/consul.yaml@36841796c14572774efb212840e6d5fc7f88f4cc # fix/disable_proxy_consul
     with:
       service_branch: '${{ github.head_ref || github.ref_name }}'
-      pipeline_branch: 'fix/disable_proxy_consul'
+      pipeline_branch: '36841796c14572774efb212840e6d5fc7f88f4cc' # fix/disable_proxy_consul
     secrets:
       AWS_S3_ACCESS_KEY_ID: ${{secrets.AWS_S3_ACCESS_KEY_ID}}
       AWS_S3_ACCESS_KEY_SECRET: ${{secrets.AWS_S3_ACCESS_KEY_SECRET}}
