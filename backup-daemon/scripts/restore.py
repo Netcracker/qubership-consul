@@ -129,7 +129,9 @@ class Restore:
         self.check_consul_leader()
         self.library.delete_pods_by_selector({'restore-policy': 'restart'})
 
-    def check_consul_leader(self, timeout=120):
+    # Server readiness starts after server.readinessProbe.initialDelaySeconds (120 s by default),
+    # so after a server restart the Consul service has no endpoints for at least that long.
+    def check_consul_leader(self, timeout=300):
         timeout_start = time.time()
         while time.time() < timeout_start + timeout:
             logging.info('Try to get Consul leader')
