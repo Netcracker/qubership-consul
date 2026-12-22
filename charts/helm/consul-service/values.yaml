@@ -40,7 +40,7 @@ global:
   # image: "consul:1.10.0"
   # # Consul Enterprise 1.10.0
   # image: "hashicorp/consul-enterprise:1.10.0-ent"
-  image: "hashicorp/consul:2.0.4"
+  image: "hashicorp/consul:2.0.4@sha256:1c59f007df8ea1c21b2558dc73ef8d99047bc895d9e52e635d1e745e35fe9a54"
 
   # Array of objects containing image pull secret names that will be applied to each service account.
   # This can be used to reference image pull secrets if using a custom consul or consul-k8s Docker image.
@@ -357,7 +357,7 @@ global:
   logJSON: false
 
   disasterRecovery:
-    image: ghcr.io/netcracker/qubership-consul-disaster-recovery:main
+    image: ghcr.io/netcracker/qubership-consul-disaster-recovery:main@sha256:c58d24828cdf0a15032f74062b6c36ef60b5549b8063c7ed1a3868964fe23fb0
     tls:
       enabled: true
       certificates:
@@ -589,18 +589,18 @@ server:
   # endpoint and is not configurable, but its timing parameters can be tuned here.
   # @type: map
   livenessProbe:
-    initialDelaySeconds: 0
+    initialDelaySeconds: 30
     periodSeconds: 10
     timeoutSeconds: 1
     successThreshold: 1
-    failureThreshold: 3
+    failureThreshold: 10
 
   # Configures the readiness probe (https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
   # for the server container. The probe command itself checks the Consul leader status
   # endpoint and is not configurable, but its timing parameters can be tuned here.
   # @type: map
   readinessProbe:
-    initialDelaySeconds: 5
+    initialDelaySeconds: 120
     periodSeconds: 3
     timeoutSeconds: 5
     successThreshold: 1
@@ -2123,7 +2123,7 @@ meshGateway:
 
 podScheduler:
   enabled: true
-  dockerImage: ghcr.io/netcracker/qubership-docker-kubectl:main
+  dockerImage: ghcr.io/netcracker/qubership-docker-kubectl:main@sha256:82486867ace3a794a16bc94be8ab761c76e60699f10986fcb3489c014ac2570f
   affinity: {}
   nodeSelector: {}
   resources:
@@ -2146,7 +2146,7 @@ monitoring:
 backupDaemon:
   # Enable Consul Backup Daemon installation.
   enabled: false
-  image: "ghcr.io/netcracker/qubership-consul-backup-daemon:main"
+  image: "ghcr.io/netcracker/qubership-consul-backup-daemon:main@sha256:03aae616c036f1cd6509f53eebdae2510e1fe27e100e30bf9f532fc8739b0d2c"
 
   tls:
     enabled: true
@@ -2278,9 +2278,9 @@ consulAclConfigurator:
   enabled: true
   apiGroup: "netcracker.com"
   # The image of Consul ACL Configurator Kubernetes operator which implements collecting processing Consul ACL configuration custom resources.
-  operatorImage: "ghcr.io/netcracker/qubership-consul-acl-configurator:main"
+  operatorImage: "ghcr.io/netcracker/qubership-consul-acl-configurator:main@sha256:776c02c0c8ae592950980561e7cc0dc0a04d778779feaf5a90db27d229d1d49b"
   # The image of Consul ACL Configurator HTTP server which allows execute common reconcile for Consul ACL configuration custom resources by HTTP request from any Kubernetes service account.
-  restServerImage: "ghcr.io/netcracker/qubership-consul-rest-acl-configurator:main"
+  restServerImage: "ghcr.io/netcracker/qubership-consul-rest-acl-configurator:main@sha256:ccb55fd34b05e8c5b4050dbf0487d6336ce832a2bcdcda4d5d1ffd1d5a6d654c"
   resources:
     requests:
       memory: 128Mi
@@ -2403,7 +2403,7 @@ consulAclConfigurator:
 
   removeTokens:
     enabled: true
-    dockerImage: ghcr.io/netcracker/qubership-consul-remove-tokens:main
+    dockerImage: ghcr.io/netcracker/qubership-consul-remove-tokens:main@sha256:c7397b7602f1d9bbb4e1fe0f3a1bbdf342c0097758693b44cc7b20bd33a23b46
     resources:
       requests:
         memory: "75Mi"
@@ -2416,10 +2416,10 @@ consulAclConfigurator:
 
 statusProvisioner:
   enabled: true
-  dockerImage: ghcr.io/netcracker/qubership-deployment-status-provisioner:main
+  dockerImage: ghcr.io/netcracker/qubership-deployment-status-provisioner:main@sha256:ef8fd9fbc2f1c6efa44f3199800bdfb83911ff9dc3c5e98a43a4ac2e00bdfc84
   lifetimeAfterCompletion: 600
   podReadinessTimeout: 300
-  integrationTestsTimeout: 300
+  integrationTestsTimeout: 1200
   resources:
     requests:
       memory: "50Mi"
@@ -2447,7 +2447,7 @@ tests:
 
 integrationTests:
   enabled: false
-  image: ghcr.io/netcracker/qubership-consul-integration-tests:main
+  image: ghcr.io/netcracker/qubership-consul-integration-tests:main@sha256:43ecaed69d7eede0ad511f742569a076dcd52d5cb8149bf0620474d7ffd3e7f5
   secret:
     aclToken: ""
     prometheus:

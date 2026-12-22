@@ -24,7 +24,7 @@ namespace = environ.get("CONSUL_NAMESPACE")
 service = environ.get("CONSUL_HOST")
 deployments = [name for name in (environ.get("CONSUL_BACKUP_DAEMON_HOST"),
                                  environ.get("CONSUL_ACL_CONFIGURATOR_HOST")) if name]
-timeout = 500
+timeout = 1000
 
 
 def components_ready(k8s_library):
