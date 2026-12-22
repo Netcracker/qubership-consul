@@ -25,7 +25,7 @@ allowHostPorts: true
 allowPrivilegeEscalation: true
 allowPrivilegedContainer: false
 seccompProfiles:
-  - '*'
+  - runtime/default
 allowedCapabilities: []
 defaultAddCapabilities: []
 fsGroup:
