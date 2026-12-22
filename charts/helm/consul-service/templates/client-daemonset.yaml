@@ -317,8 +317,6 @@ spec:
                 -domain={{ .Values.global.domain }}
           securityContext:
             {{- include "consul.globalContainerSecurityContext" . | nindent 12 }}
-            seccompProfile:
-              type: RuntimeDefault
           volumeMounts:
             - name: data
               mountPath: /consul/data
@@ -468,8 +466,6 @@ spec:
               -init-type="client"
         securityContext:
           {{- include "consul.globalContainerSecurityContext" . | nindent 10 }}
-          seccompProfile:
-            type: RuntimeDefault
         volumeMounts:
           - name: aclconfig
             mountPath: /consul/aclconfig
@@ -520,8 +516,6 @@ spec:
             cat /consul/tls/ca/cert/tls.crt >> tls.crt
         securityContext:
           {{- include "consul.globalContainerSecurityContext" . | nindent 10 }}
-          seccompProfile:
-            type: RuntimeDefault
         volumeMounts:
           - name: consul-client-cert
             mountPath: /consul/tls/client

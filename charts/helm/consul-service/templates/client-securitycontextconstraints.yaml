@@ -25,6 +25,8 @@ allowHostPorts: true
 allowPrivilegeEscalation: true
 allowPrivilegedContainer: false
 seccompProfiles:
+  # The first entry is the default profile that OpenShift sets on pods without a seccompProfile.
+  - runtime/default
   - '*'
 allowedCapabilities: []
 defaultAddCapabilities: []
