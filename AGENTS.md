@@ -119,6 +119,20 @@ Pass: `0 chart(s) failed`, both renders exit 0, and the only warnings are
 - Integration tests: `docker build -t consul-integration-tests:local -f
   integration-tests/docker/Dockerfile .` Pass: the build succeeds.
 
+## Checks before finishing
+
+Before you report a feature, bug fix, or chart/configuration change as done,
+run the CI pipeline locally from the repository root:
+
+```sh
+act
+```
+
+- The command must exit with code `0`.
+- If it fails because of your change, fix the cause and run it again.
+- If it fails for an unrelated reason, or `act` or Docker is unavailable,
+  tell the user what failed or was not run. Do not skip it silently.
+
 ## Documentation
 
 - [Architecture](docs/public/architecture.md), [Installation and parameters](docs/public/installation.md)
@@ -148,22 +162,3 @@ When diagnosing a Consul problem — a degraded or down cluster, no cluster
 leader, CPU, memory, or full data volume, a server or client pod that does not
 start, ACL reset, a backup daemon failure, or a failed Velero restore —
 apply the `troubleshoot-consul` skill.
-
-## Helm chart checks
-
-After changing a Helm chart or its values profiles, run these from the
-repository root.
-
-```bash
-helm lint charts/helm/consul-service
-
-for chart in charts/helm/consul-service; do
-  for profile in "$chart"/value-profiles/*.yaml; do
-    helm template test "$chart" -f "$profile" \
-      --api-versions networking.k8s.io/v1/Ingress > /dev/null &&
-      echo "PASS $profile" || echo "FAIL $profile"
-  done
-done
-```
-
-The lint command must succeed and every profile must print `PASS`.
