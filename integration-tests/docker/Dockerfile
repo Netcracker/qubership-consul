@@ -1,5 +1,8 @@
 FROM ghcr.io/netcracker/qubership-docker-integration-tests:0.6.5@sha256:7f4070248d6b76d647dbf07b99a23d17c53786526ca85182d5627c2a0aa50d3e
 
+ARG APK_REPO=""
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
 # Switch to root for installation of dependencies and packages
 # Required for AWS EKS deployments and S3 integration scripts.
 USER root
@@ -12,8 +15,9 @@ ENV STATUS_CUSTOM_RESOURCE_VERSION=v1
 ENV STATUS_CUSTOM_RESOURCE_PLURAL=deployments
 ENV STATUS_CUSTOM_RESOURCE_NAME=consul-integration-tests-runner
 
-RUN echo "https://dl-cdn.alpinelinux.org/alpine/v3.24/main" > /etc/apk/repositories && \
-    echo "https://dl-cdn.alpinelinux.org/alpine/v3.24/community" >> /etc/apk/repositories
+RUN apk_root="${APK_REPO:-https://dl-cdn.alpinelinux.org/alpine}" && \
+    echo "${apk_root%/}/v3.24/main" > /etc/apk/repositories && \
+    echo "${apk_root%/}/v3.24/community" >> /etc/apk/repositories
 
 RUN mkdir -p ${ROBOT_OUTPUT}
 
@@ -50,8 +54,9 @@ RUN chown -R 1000:0 ${ROBOT_HOME} && chmod -R 775 ${ROBOT_HOME}
 
 # Switch back to non-root user for AWS EKS security compliance
 # Upgrade tools from edge to avoid vulnerabilities
-RUN echo "https://dl-cdn.alpinelinux.org/alpine/edge/main" > /etc/apk/repositories  \
-    && echo "https://dl-cdn.alpinelinux.org/alpine/edge/community" >> /etc/apk/repositories \
+RUN apk_root="${APK_REPO:-https://dl-cdn.alpinelinux.org/alpine}" \
+    && echo "${apk_root%/}/edge/main" > /etc/apk/repositories \
+    && echo "${apk_root%/}/edge/community" >> /etc/apk/repositories \
     && apk add --update --upgrade --no-cache \
       curl libcurl musl musl-utils musl-dev libcrypto3 libssl3 libuuid vim vim-common xxd
 

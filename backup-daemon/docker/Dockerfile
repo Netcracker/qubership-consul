@@ -1,10 +1,14 @@
 FROM ghcr.io/netcracker/qubership-backup-daemon-go:0.1.28@sha256:b6c58ca62d5abbeaca615a4548b2c429a3612f5dae6200f1be2b5f72ac041c54
 
+ARG APK_REPO=""
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
 ENV CONSUL_HOME=/opt/consul \
     CONSUL_BACKUP=/opt/consul/backup-storage
 
-RUN echo "https://dl-cdn.alpinelinux.org/alpine/v3.24/main" > /etc/apk/repositories && \
-    echo "https://dl-cdn.alpinelinux.org/alpine/v3.24/community" >> /etc/apk/repositories
+RUN apk_root="${APK_REPO:-https://dl-cdn.alpinelinux.org/alpine}" && \
+    echo "${apk_root%/}/v3.24/main" > /etc/apk/repositories && \
+    echo "${apk_root%/}/v3.24/community" >> /etc/apk/repositories
 
 COPY backup-daemon.conf /etc/backup-daemon.conf
 COPY docker/requirements.txt ${CONSUL_HOME}/requirements.txt
