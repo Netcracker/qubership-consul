@@ -890,7 +890,7 @@
                         },
                         "restoreTimeout": {
                             "type": "string",
-                            "default": "240s",
+                            "default": "420s",
                             "$id": "#/properties/global/properties/disasterRecovery/properties/restoreTimeout",
                             "title": "The global.disasterRecovery.restoreTimeout schema",
                             "description": "The timeout for restore procedure"

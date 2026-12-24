@@ -25,6 +25,9 @@ spec:
       name: {{ template "consul-integration-tests.name" . }}
   strategy:
     type: Recreate
+  # The pod becomes Ready only after the tests pass, so the rollout must not be marked
+  # as failed (ProgressDeadlineExceeded) before the integration tests timeout expires.
+  progressDeadlineSeconds: {{ add (.Values.statusProvisioner.integrationTestsTimeout | default 1200) 300 }}
   replicas: {{ template "consul.replicasForSingleService" . }}
   template:
     metadata:
