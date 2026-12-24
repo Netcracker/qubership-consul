@@ -1,4 +1,7 @@
-FROM ghcr.io/netcracker/qubership-backup-daemon-go:0.1.28@sha256:b6c58ca62d5abbeaca615a4548b2c429a3612f5dae6200f1be2b5f72ac041c54
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+#   docker build --build-arg APK_REPO=https://mirror.example.com/alpine \
+#                --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
+FROM ghcr.io/netcracker/qubership-backup-daemon-go:0.1.28
 
 ARG APK_REPO=""
 ARG PIP_INDEX_URL=https://pypi.org/simple
@@ -6,9 +9,12 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 ENV CONSUL_HOME=/opt/consul \
     CONSUL_BACKUP=/opt/consul/backup-storage
 
-RUN apk_root="${APK_REPO:-https://dl-cdn.alpinelinux.org/alpine}" && \
-    echo "${apk_root%/}/v3.24/main" > /etc/apk/repositories && \
-    echo "${apk_root%/}/v3.24/community" >> /etc/apk/repositories
+RUN set -eu; \
+    if [ -n "$APK_REPO" ]; then \
+      alpine_release="$(cat /etc/alpine-release)"; \
+      apk_mirror="${APK_REPO%/}/v${alpine_release%.*}"; \
+      printf '%s\n' "$apk_mirror/main" "$apk_mirror/community" > /etc/apk/repositories; \
+    fi
 
 COPY backup-daemon.conf /etc/backup-daemon.conf
 COPY docker/requirements.txt ${CONSUL_HOME}/requirements.txt

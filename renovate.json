@@ -5,7 +5,28 @@
     "config:best-practices",
     "schedule:weekly"
   ],
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": false,
   "packageRules": [
+    {
+      "description": "Keep plain semver tags for container images: never pin a digest",
+      "matchDatasources": [
+        "docker"
+      ],
+      "pinDigests": false
+    },
+    {
+      "description": "Never raise digest-only updates for container images",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
+      "enabled": false
+    },
     {
       "description": "Update Go version everywhere at once: build image, go.mod and GitHub Actions workflows",
       "groupName": "Go",

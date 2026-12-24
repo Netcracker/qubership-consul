@@ -1,6 +1,11 @@
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+# APK_REPO must also serve the Alpine edge branch. GOSUMDB defaults to off (no checksum verification),
+# as before.
+#   docker build --build-arg APK_REPO=https://mirror.example.com/alpine \
+#                --build-arg GOPROXY=https://mirror.example.com/api/go/go-group .
 # Build the manager binary
 # Note: this uses host platform for the build, and we ask go build to target the needed platform, so we do not spend time on qemu emulation when running "go build"
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa as builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25 as builder
 ARG BUILDPLATFORM
 ARG TARGETOS
 ARG TARGETARCH
@@ -24,7 +29,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GO111MODULE=on go build 
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.24
 
 ARG APK_REPO=""
 
