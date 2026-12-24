@@ -381,7 +381,7 @@ global:
     siteManagerApiGroup: "netcracker.com"
     timeout: 600
     backupTimeout: "180s"
-    restoreTimeout: "240s"
+    restoreTimeout: "420s"
     afterServices: []
     resources:
       requests:
