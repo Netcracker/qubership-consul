@@ -78,6 +78,7 @@ The following topics are covered in this chapter:
   * [Common](#common-1)
   * [Rolling Upgrade](#rolling-upgrade)
   * [Upgrade to Consul 2.0.x](#upgrade-to-consul-20x)
+  * [Upgrade to a Version With the Consul IdP Proxy](#upgrade-to-a-version-with-the-consul-idp-proxy)
   * [CRD Upgrade](#crd-upgrade)
     * [Automatic CRD Upgrade](#automatic-crd-upgrade)
   * [Migration From DVM to Helm](#migration-from-dvm-to-helm)
@@ -87,6 +88,7 @@ The following topics are covered in this chapter:
     * [Affinity](#affinity)
       * [Replicas Fewer Than Availability Zones](#replicas-fewer-than-availability-zones)
       * [Replicas More Than Availability Zones](#replicas-more-than-availability-zones)
+  * [Consul IdP Proxy](#consul-idp-proxy)
   * [Consul Authentication Method](#consul-authentication-method)
   * [Multiple Datacenters](#multiple-datacenters)
     * [Federate Multiple Datacenters Via Mesh Gateways](#federate-multiple-datacenters-via-mesh-gateways)
@@ -2152,6 +2154,17 @@ of the target version before the upgrade.
   `PUT /v1/agent/check/update/:id`, `PUT /v1/agent/check/register`, `PUT /v1/agent/service/register` and
   `POST /v1/agent/connect/authorize`.
 
+## Upgrade to a Version With the Consul IdP Proxy
+
+The [Consul IdP Proxy](#consul-idp-proxy) is enabled by default. If `ui.ingress.hosts` is set and
+`consulAclConfigurator.enabled` is `true`, the UI Ingress or HTTPRoute points to the proxy after the upgrade, and users
+log in to the Consul UI at the platform IdP. Before the upgrade, do one of the following:
+
+* Create the client `idpProxy.oidc.clientId` in the IdP with the redirect URI `<publicUrl>/auth/callback`, set
+  `idpProxy.oidc.issuer`, and assign the IdP roles from `idpProxy.acl.idpRoles` to the users. Without the client, users
+  cannot log in to the UI.
+* Set `idpProxy.enabled: false` to keep the UI without the proxy.
+
 ## CRD Upgrade
 
 Custom resource definition `ConsulACL` should be upgraded before the installation if there are any changes.
@@ -2355,6 +2368,10 @@ The proxy is enabled by default, but it is deployed only when the address of the
 created at deploy time by the Consul ACL Configurator operator. The operator creates the auth method when it starts;
 after a restore of Consul or an ACL reset, restart the operator, see
 [Auth Method Not Found After Restore or ACL Reset](troubleshooting.md#auth-method-not-found-after-restore-or-acl-reset).
+
+To disable the proxy, set `idpProxy.enabled: false`. The proxy is then not deployed, the UI Ingress or HTTPRoute points to
+Consul directly, and the authentication of the services (`applications-k8s-m2m`, `<prefix>-k8s-auth-method`) does not
+change. If the proxy was enabled before, its auth method (`platform-idp`) is not deleted from Consul automatically.
 
 | Parameter                                        | Default                                                   | Description                                                                                                                                                                                                                                                                                                                                                   |
 |--------------------------------------------------|-----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
