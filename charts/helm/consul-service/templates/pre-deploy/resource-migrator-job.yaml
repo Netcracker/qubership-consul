@@ -10,6 +10,8 @@ metadata:
     "helm.sh/hook-weight": "0"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
+  # Fail at once: a retry gives the same error, and Helm would wait for all retries.
+  backoffLimit: 0
   template:
     metadata:
       name: {{ template "consul.fullname" . }}-resource-migrator
@@ -35,6 +37,16 @@ spec:
           env:
             - name: DESIRED_ANNOTATIONS
               value: {{ include "consul.pvc.metadata.annotations" . | fromYaml | toJson | quote }}
+            - name: DESIRED_STORAGE
+              value: {{ .Values.server.storage | toString | quote }}
+            - name: PREDEFINED_PVS
+              value: {{ not (empty .Values.server.persistentVolumes) | quote }}
+            - name: LEADER_URL
+              {{- if .Values.global.tls.enabled }}
+              value: "https://127.0.0.1:8501/v1/status/leader"
+              {{- else }}
+              value: "http://127.0.0.1:8500/v1/status/leader"
+              {{- end }}
           command:
             - "/bin/bash"
             - "-c"
@@ -45,56 +57,187 @@ spec:
               NAMESPACE="{{ .Release.Namespace }}"
               FULLNAME="{{ template "consul.fullname" . }}"
               SERVER_STS_NAME="${FULLNAME}-server"
+              RESIZE_TIMEOUT=600
+              RECREATE_STS=false
 
-              # The CURRENT annotations are read from the StatefulSet's volumeClaimTemplates, which
-              # contain only the annotations set by this chart. A live PVC also carries annotations
-              # added automatically by Kubernetes, which must not be treated as stale.
+              log() { echo "[resource-migrator] $*"; }
+              fail() { echo "[resource-migrator] ERROR: $*" >&2; exit 1; }
+
+              # Kubernetes quantity (10Gi, 500M) to bytes.
+              to_bytes() {
+                awk -v q="$1" 'BEGIN {
+                  split("Ki Mi Gi Ti Pi Ei", b, " "); split("k M G T P E", d, " ")
+                  if (!match(q, /^[0-9]+(\.[0-9]+)?/)) exit 1
+                  n = substr(q, 1, RLENGTH); u = substr(q, RLENGTH + 1); f = (u == "") ? 1 : 0
+                  for (i = 1; i <= 6; i++) { if (u == b[i]) f = 1024 ^ i; if (u == d[i]) f = 1000 ^ i }
+                  if (u ~ /^[eE][0-9]+$/) f = 10 ^ substr(u, 2)
+                  if (f == 0) exit 1
+                  printf "%.0f\n", n * f
+                }' || fail "cannot parse storage size '$1'"
+              }
+
+              pod_name() { echo "${SERVER_STS_NAME}-$1"; }
+              pvc_name() { echo "${VCT_NAME}-${SERVER_STS_NAME}-$1"; }
+
+              pod_ready() {
+                [ "$(kubectl -n "$NAMESPACE" get pod "$1" \
+                  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" = "True" ]
+              }
+
+              # Waits until all servers except $1 are Ready, so a restart keeps the quorum.
+              wait_others_ready() {
+                local i ok
+                while :; do
+                  ok=true
+                  for i in $(seq 0 $((REPLICAS - 1))); do
+                    [ "$i" = "$1" ] && continue
+                    pod_ready "$(pod_name "$i")" || { ok=false; break; }
+                  done
+                  $ok && return 0
+                  [ "$(date +%s)" -lt "$2" ] || return 1
+                  sleep 5
+                done
+              }
+
+              # Prints the ordinal of the leader server, or nothing if it is unknown.
+              leader_ordinal() {
+                local i leader=""
+                for i in $(seq 0 $((REPLICAS - 1))); do
+                  pod_ready "$(pod_name "$i")" || continue
+                  leader="$(kubectl -n "$NAMESPACE" exec "$(pod_name "$i")" -c consul -- \
+                    curl -sk "$LEADER_URL" 2>/dev/null | tr -d '"[]' || true)"
+                  break
+                done
+                leader="${leader%:*}"
+                [ -n "$leader" ] || return 0
+                for i in $(seq 0 $((REPLICAS - 1))); do
+                  if [ "$(kubectl -n "$NAMESPACE" get pod "$(pod_name "$i")" -o jsonpath='{.status.podIP}' 2>/dev/null || true)" = "$leader" ]; then
+                    echo "$i"
+                    return 0
+                  fi
+                done
+              }
+
+              resize_server() {
+                local i="$1" pvc pod json capacity deadline restarted=false
+                pvc="$(pvc_name "$i")"
+                pod="$(pod_name "$i")"
+                deadline=$(( $(date +%s) + RESIZE_TIMEOUT ))
+                log "Resizing PVC $pvc to $DESIRED_STORAGE"
+                kubectl -n "$NAMESPACE" patch pvc "$pvc" --type=merge \
+                  -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"$DESIRED_STORAGE\"}}}}" \
+                  || fail "cannot resize PVC $pvc, its StorageClass must have allowVolumeExpansion: true"
+                while :; do
+                  json="$(kubectl -n "$NAMESPACE" get pvc "$pvc" -o json)"
+                  capacity="$(to_bytes "$(printf '%s' "$json" | jq -r '.status.capacity.storage // "0"')")"
+                  if [ "$capacity" -ge "$DESIRED_BYTES" ] && pod_ready "$pod"; then
+                    log "PVC $pvc resized"
+                    return 0
+                  fi
+                  # The file system is resized when the volume is mounted again.
+                  if ! $restarted && printf '%s' "$json" | jq -e '[.status.conditions[]?.type] | index("FileSystemResizePending")' >/dev/null; then
+                    wait_others_ready "$i" "$deadline" || fail "timeout waiting for server $i PVC resize"
+                    log "Restarting pod $pod to finish the file system resize"
+                    kubectl -n "$NAMESPACE" delete pod "$pod" --wait=false
+                    restarted=true
+                  fi
+                  [ "$(date +%s)" -lt "$deadline" ] || fail "timeout waiting for server $i PVC resize"
+                  sleep 5
+                done
+              }
+
+              reconcile_annotations() {
+                # The StatefulSet template has only the annotations set by this chart, unlike live PVCs.
+                local actual desired patch pvc
+                actual="$(printf '%s' "$STS_JSON" | jq -cS '.spec.volumeClaimTemplates[0].metadata.annotations // {}')"
+                desired="$(printf '%s' "$DESIRED_ANNOTATIONS" | jq -cS '.')"
+                if [ "$actual" = "$desired" ]; then
+                  log "Server PVC annotations already up to date"
+                  return 0
+                fi
+                log "Server PVC annotations changed (actual=$actual desired=$desired)"
+                # Desired annotations, plus null for keys the chart no longer sets.
+                patch="$(jq -cn --argjson desired "$desired" --argjson old "$actual" '
+                  def stale: ($old | keys) - ($desired | keys);
+                  reduce stale[] as $key ($desired; .[$key] = null)
+                  | { metadata: { annotations: . } }
+                ')"
+                for pvc in $(kubectl get pvc -n "$NAMESPACE" -o name 2>/dev/null \
+                    | sed 's|persistentvolumeclaim/||' \
+                    | grep "^${VCT_NAME}-${SERVER_STS_NAME}-[0-9]*$" || true); do
+                  log "Patching PVC $pvc"
+                  kubectl patch pvc "$pvc" -n "$NAMESPACE" --type=merge -p "$patch"
+                done
+                RECREATE_STS=true
+              }
+
+              reconcile_storage() {
+                local current i pvc json request capacity to_resize="" next leader
+                current="$(printf '%s' "$STS_JSON" | jq -r '.spec.volumeClaimTemplates[0].spec.resources.requests.storage')"
+                DESIRED_BYTES="$(to_bytes "$DESIRED_STORAGE")"
+
+                # Predefined volumes cannot be expanded by Kubernetes.
+                if [ "$PREDEFINED_PVS" = "true" ]; then
+                  [ "$(to_bytes "$current")" -eq "$DESIRED_BYTES" ] && return 0
+                  fail "server.storage cannot be changed for predefined persistent volumes (server.persistentVolumes): current is $current, desired is $DESIRED_STORAGE. Set server.storage back to $current"
+                fi
+
+                # Check all PVCs before changing any of them.
+                for i in $(seq 0 $((REPLICAS - 1))); do
+                  pvc="$(pvc_name "$i")"
+                  json="$(kubectl -n "$NAMESPACE" get pvc "$pvc" -o json 2>/dev/null || true)"
+                  [ -n "$json" ] || continue
+                  [ "$(printf '%s' "$json" | jq -r '.status.phase')" = "Bound" ] || continue
+                  request="$(printf '%s' "$json" | jq -r '.spec.resources.requests.storage')"
+                  capacity="$(to_bytes "$(printf '%s' "$json" | jq -r '.status.capacity.storage // "0"')")"
+                  if [ "$(to_bytes "$request")" -gt "$DESIRED_BYTES" ]; then
+                    fail "PVC shrinking is forbidden, PVC $pvc size is $request, desired is $DESIRED_STORAGE"
+                  fi
+                  # Capacity is checked too: a previous run may have stopped in the middle of a resize.
+                  if [ "$capacity" -lt "$DESIRED_BYTES" ]; then
+                    to_resize="$to_resize $i"
+                  fi
+                done
+
+                # One server at a time, the leader last to have only one leader election.
+                while [ -n "${to_resize// /}" ]; do
+                  leader="$(leader_ordinal)"
+                  next=""
+                  for i in $to_resize; do
+                    [ "$i" != "$leader" ] && { next="$i"; break; }
+                  done
+                  [ -n "$next" ] || next="$leader"
+                  resize_server "$next"
+                  to_resize="$(printf ' %s ' $to_resize | sed "s/ $next / /")"
+                done
+
+                [ "$(to_bytes "$current")" -eq "$DESIRED_BYTES" ] || RECREATE_STS=true
+              }
+
               STS_JSON="$(kubectl -n "$NAMESPACE" get statefulset "$SERVER_STS_NAME" -o json 2>/dev/null || true)"
               if [ -z "$STS_JSON" ]; then
-                echo "[resource-migrator] StatefulSet $SERVER_STS_NAME not found; nothing to reconcile"
-                echo "[resource-migrator] done"
+                log "StatefulSet $SERVER_STS_NAME not found; nothing to reconcile"
+                log "done"
                 exit 0
               fi
-
-              HAS_VCT="$(printf '%s' "$STS_JSON" | jq -r '(.spec.volumeClaimTemplates // []) | length')"
-              if [ "$HAS_VCT" -eq 0 ]; then
-                echo "[resource-migrator] StatefulSet $SERVER_STS_NAME has no volumeClaimTemplates; nothing to reconcile"
-                echo "[resource-migrator] done"
+              if [ "$(printf '%s' "$STS_JSON" | jq -r '(.spec.volumeClaimTemplates // []) | length')" -eq 0 ]; then
+                log "StatefulSet $SERVER_STS_NAME has no volumeClaimTemplates; nothing to reconcile"
+                log "done"
                 exit 0
               fi
+              VCT_NAME="$(printf '%s' "$STS_JSON" | jq -r '.spec.volumeClaimTemplates[0].metadata.name')"
+              REPLICAS="$(printf '%s' "$STS_JSON" | jq -r '.spec.replicas // 0')"
 
-              ACTUAL_ANNOTATIONS="$(printf '%s' "$STS_JSON" | jq -cS '.spec.volumeClaimTemplates[0].metadata.annotations // {}')"
-              DESIRED_ANNOTATIONS="$(printf '%s' "$DESIRED_ANNOTATIONS" | jq -cS '.')"
+              reconcile_annotations
+              reconcile_storage
 
-              if [ "$ACTUAL_ANNOTATIONS" = "$DESIRED_ANNOTATIONS" ]; then
-                echo "[resource-migrator] Server PVC annotations already up to date"
-                echo "[resource-migrator] done"
-                exit 0
+              # volumeClaimTemplates are immutable: delete the StatefulSet, keep pods and PVCs; Helm recreates it.
+              if $RECREATE_STS; then
+                log "Deleting StatefulSet $SERVER_STS_NAME with --cascade=orphan"
+                kubectl delete statefulset "$SERVER_STS_NAME" -n "$NAMESPACE" --cascade=orphan --wait=true
               fi
 
-              echo "[resource-migrator] Server PVC annotations changed (actual=$ACTUAL_ANNOTATIONS desired=$DESIRED_ANNOTATIONS)"
-
-              # Desired annotations, plus null for keys previously set by the chart but no longer desired.
-              PATCH=$(jq -cn --argjson desired "$DESIRED_ANNOTATIONS" --argjson old "$ACTUAL_ANNOTATIONS" '
-                def stale: ($old | keys) - ($desired | keys);
-                reduce stale[] as $key ($desired; .[$key] = null)
-                | { metadata: { annotations: . } }
-              ')
-
-              # Server PVC names are deterministic in this chart: data-<namespace>-<fullname>-server-<ordinal>.
-              for PVC in $(kubectl get pvc -n "$NAMESPACE" -o name 2>/dev/null \
-                  | grep "^persistentvolumeclaim/data-${NAMESPACE}-${FULLNAME}-server-" \
-                  | sed 's|persistentvolumeclaim/||'); do
-                echo "[resource-migrator] Patching PVC $PVC"
-                kubectl patch pvc "$PVC" -n "$NAMESPACE" --type=merge -p "$PATCH"
-              done
-
-              # volumeClaimTemplates are immutable, so the upgrade would fail on the changed annotations.
-              # Delete the StatefulSet keeping its pods and PVCs; Helm recreates it during the upgrade.
-              echo "[resource-migrator] Deleting StatefulSet $SERVER_STS_NAME with --cascade=orphan"
-              kubectl delete statefulset "$SERVER_STS_NAME" -n "$NAMESPACE" --cascade=orphan --wait=true
-
-              echo "[resource-migrator] done"
+              log "done"
           resources:
             requests:
               cpu: {{ default "75m" .Values.resourceMigration.resources.requests.cpu }}

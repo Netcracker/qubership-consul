@@ -14,6 +14,7 @@ The following topics are covered in this chapter:
     * [Storage Types](#storage-types)
       * [Dynamic Persistent Volume Provisioning](#dynamic-persistent-volume-provisioning)
       * [Predefined Persistent Volumes](#predefined-persistent-volumes)
+      * [Persistent Volume Extension](#persistent-volume-extension)
       * [PVC Annotations](#pvc-annotations)
   * [Kubernetes](#kubernetes)
     * [Kubernetes 1.25](#kubernetes-125)
@@ -152,7 +153,7 @@ its own `enabled` flag, so a deployment enables only the services it needs:
 | Deployment Status Provisioner | `statusProvisioner`       | Waits for the Consul resources to become ready and publishes the deployment status to the deployment tooling. It must stay enabled when the service is delivered by a App Deployer job — disabling it makes the deployment job fail.                             | `true`            |
 | Integration tests             | `integrationTests`        | Integration test suite executed during installation or upgrade to verify the deployment.                                                                                                                                                                         | `false`           |
 | Update Resources job          | `updateResourcesJob`      | Pre-deployer job that updates resource parameters values.                                                                                                                                                                                                        | `true`            |
-| Resource Migration            | `resourceMigration`       | Pre-deployer job that reconciles `pvc.metadata.annotations` on the existing Consul server PVCs.                                                                                                                                                                  | `true`            |
+| Resource Migration            | `resourceMigration`       | Pre-deployer job that reconciles `pvc.metadata.annotations` and increases the size of the existing Consul server PVCs.                                                                                                                                           | `true`            |
 | CRD init job                  | `crdInit`                 | Pre-deployer job (Helm `pre-install`/`pre-upgrade` hook) that creates the auxiliary CRDs (`consulacls`, `consulkvs`) for the Consul ACL configurator. Runs when the Consul ACL configurator is enabled and the `DISABLE_CRD` deployment parameter is not `true`. | `true`            |
 | Disaster Recovery             | `global.disasterRecovery` | Setting the mode to `active` or `standby` enables cross-cluster Disaster Recovery: installs the DR daemon pod and the `SiteManager` custom resource for switchover; requires `backupDaemon.enabled` to be `true`.                                                | `false`           |
 
@@ -439,6 +440,43 @@ specified so that Consul pods are assigned to these nodes.
 
 According to the specified parameters, the `Pod Scheduler` distributes pods to the necessary Kubernetes nodes.
 For more information, refer to [Pod Scheduler](#pod-scheduler) section.
+
+#### Persistent Volume Extension
+
+To increase the size of the Consul server PVCs, increase `server.storage` and run the upgrade. Requirements:
+
+* The servers use a StorageClass (`server.storageClass`) with `allowVolumeExpansion: true`.
+* `resourceMigration.enabled` is `true` (default).
+
+The pre-upgrade `resource-migrator` Job resizes the existing PVCs; no new PVCs are created and the data stays in place:
+
+1. It checks all server PVCs first. If any PVC is larger than `server.storage`, the Job fails and nothing is changed.
+2. It resizes the PVCs one server at a time, the leader server last.
+   Most storage drivers resize the volume online, without a restart.
+   If a PVC reports `FileSystemResizePending`, the Job waits until all other servers are Ready and then restarts
+   the pod of this server, so the file system is resized when the volume is mounted again.
+3. For each server it waits up to 10 minutes until the PVC has the new size and the pod is Ready.
+4. It deletes the server StatefulSet with `--cascade=orphan` (pods and PVCs are kept), and Helm recreates it with the
+   new size in `volumeClaimTemplates`.
+
+With 3 or more servers the cluster keeps quorum during the restarts. With 1 server, Consul is unavailable while its
+pod restarts.
+
+**Deployment timeout**: Helm waits for the Job no longer than `helm upgrade --timeout` (5 minutes by default).
+If the servers are restarted, the Job can take up to 10 minutes per server, for example, set `--timeout 30m` for 3
+servers.
+
+The following is not supported:
+
+* Decreasing `server.storage`. The Job fails with `PVC shrinking is forbidden`.
+* Changing `server.storage` with predefined persistent volumes (`server.persistentVolumes`). Kubernetes cannot resize
+  such volumes, so the Job fails. Extend the volume on the node and keep `server.storage` unchanged.
+* Changing `server.storage` with `resourceMigration.enabled: false`. The upgrade fails because `volumeClaimTemplates`
+  are immutable.
+
+The backup daemon PVC (`backupDaemon.storage`) is applied by Helm directly, as before, and is not changed by the Job.
+
+If the Job fails, refer to [Server PVC Resize Fails](troubleshooting.md#server-pvc-resize-fails).
 
 #### PVC Annotations
 
@@ -1340,7 +1378,7 @@ election until all 3 are healthy. The resources depend on your environment.
 | `server.ports.https`                       | string  | no        | ""                                                                            | Customize the server's https consul port providing the ability to deploy two Consul instances with enabled Clients to one cluster. If specified, the server will use this port for HTTPS instead of the globally defined one.                                                                                                                                                                                                                                                                                                                                                                              |
 | `server.ports.http`                        | string  | no        | ""                                                                            | Customize the server's http consul port providing the ability to deploy two Consul instances with enabled Clients to one cluster. If specified, the server will use this port for HTTP instead of the globally defined one.                                                                                                                                                                                                                                                                                                                                                                                |
 | `server.ports.grpc`                        | string  | no        | ""                                                                            | Customize the server's grpc consul port providing the ability to deploy two Consul instances with enabled Clients to one cluster. If specified, the server will use this port for GRPC instead of the globally defined one.                                                                                                                                                                                                                                                                                                                                                                                |
-| `server.storage`                           | string  | no        | 10Gi                                                                          | The disk size for configuring the servers' StatefulSet storage. For dynamically provisioned storage classes, this is the desired size. For manually defined persistent volumes, this should be set to the disk size of the attached volume.                                                                                                                                                                                                                                                                                                                                                                |
+| `server.storage`                           | string  | no        | 10Gi                                                                          | The disk size for configuring the servers' StatefulSet storage. For dynamically provisioned storage classes, this is the desired size. For manually defined persistent volumes, this should be set to the disk size of the attached volume. It can be increased on upgrade if the StorageClass has `allowVolumeExpansion: true`; decreasing is not supported. See [Persistent Volume Extension](#persistent-volume-extension).                                                                                                                                                                                                                                                                                                                                                                |
 | `server.storageClass`                      | string  | yes       | null                                                                          | The class of storage to use for the servers' StatefulSet storage. It must be able to be dynamically provisioned if you want the storage to be automatically created. For example, to use localStorage classes, the PersistentVolumeClaims would need to be manually created.                                                                                                                                                                                                                                                                                                                               |
 | `server.persistentVolumes`                 | list    | no        | []                                                                            | The list of predefined Persistent Volumes for the Consul servers. Consul nodes take name of these Persistent Volumes by order. If you deploy Consul server with [Predefined Persistent Volumes](#predefined-persistent-volumes), you need to install the Consul server and then use `upgrade` procedure to enable other components. **Note**: If `storageClass` and `persistentVolumes` are not specified, the Consul server is deployed with `emptyDir`.                                                                                                                                                  |
 | `server.nodes`                             | list    | no        | []                                                                            | The list of Kubernetes node names to assign Consul server nodes. The number of nodes should be equal to `server.replicas` parameter. It should not be used with `storageClass` pod assignment.                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1821,12 +1859,13 @@ Update resources job is intended to update resource parameters values on post-in
 
 ## Resource Migration
 
-Resource migration job is a pre-upgrade job that reconciles `pvc.metadata.annotations` on the existing Consul server
-PVCs. For more information, refer to [PVC Annotations](#pvc-annotations).
+Resource migration job is a pre-upgrade job that reconciles `pvc.metadata.annotations` and `server.storage` on the
+existing Consul server PVCs. For more information, refer to [PVC Annotations](#pvc-annotations) and
+[Persistent Volume Extension](#persistent-volume-extension).
 
 | Parameter                                     | Type    | Mandatory | Default value | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 |-----------------------------------------------|---------|-----------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `resourceMigration.enabled`                   | boolean | no        | true          | When set to `true`, a pre-upgrade `resource-migrator` Job runs before every `helm upgrade` to reconcile annotations on the existing consul-server PVCs (which are owned by the StatefulSet, not by Helm): new keys are added and stale keys (removed from `pvc.metadata.annotations`) are deleted. If annotations changed, the server StatefulSet is deleted with `--cascade=orphan` and recreated by Helm, because `volumeClaimTemplates` are immutable. The backup daemon PVC is managed by Helm and updated automatically, so it does not require this job. See [PVC Annotations](#pvc-annotations). |
+| `resourceMigration.enabled`                   | boolean | no        | true          | When set to `true`, a pre-upgrade `resource-migrator` Job runs before every `helm upgrade`. It applies `pvc.metadata.annotations` to the existing consul-server PVCs (owned by the StatefulSet, not by Helm) and increases their size when `server.storage` is increased. If annotations or size changed, the server StatefulSet is deleted with `--cascade=orphan` and recreated by Helm, because `volumeClaimTemplates` are immutable. The backup daemon PVC is managed by Helm and does not require this job. See [PVC Annotations](#pvc-annotations) and [Persistent Volume Extension](#persistent-volume-extension). |
 | `resourceMigration.resources.requests.cpu`    | string  | no        | 75m           | The minimum number of CPUs the `resource-migrator` container should use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `resourceMigration.resources.requests.memory` | string  | no        | 75Mi          | The minimum amount of memory the `resource-migrator` container should use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `resourceMigration.resources.limits.cpu`      | string  | no        | 150m          | The maximum number of CPUs the `resource-migrator` container should use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

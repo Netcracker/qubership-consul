@@ -19,6 +19,7 @@ The following topics are covered in this chapter:
     * [Consul Client Pod does not Start](#consul-client-pod-does-not-start)
     * [Pod Failed with Consul Sidecar Container](#pod-failed-with-consul-sidecar-container)
   * [Consul and NFS](#consul-and-nfs)
+  * [Server PVC Resize Fails](#server-pvc-resize-fails)
 * [ACL Issues](#acl-issues)
   * [Reset ACL](#reset-acl)
 * [Full backup](#full-backup)
@@ -313,6 +314,24 @@ it indicates that the NFS works in "On demand" mode and does not allow to read f
 ```
 
 You need to resolve the issue with NFS configuration or start using localStorage instead of NFS.
+
+## Server PVC Resize Fails
+
+When `server.storage` is changed, the pre-upgrade `resource-migrator` Job resizes the server PVCs. For more
+information, refer to [Persistent Volume Extension](installation.md#persistent-volume-extension).
+If the Job fails, `helm upgrade` stops before the Consul resources are updated. Check the Job logs:
+
+```sh
+kubectl logs -n <namespace> job/<fullname>-resource-migrator
+```
+
+| Error                                                                            | Cause                                                                               | Solution                                                                                                                                                                                      |
+|----------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `PVC shrinking is forbidden, PVC <pvc> size is <size>, desired is <size>`        | `server.storage` is smaller than the current PVC size.                              | Set `server.storage` to the current PVC size. Decreasing is not supported. PVCs are not changed.                                                                                              |
+| `cannot resize PVC <pvc>, its StorageClass must have allowVolumeExpansion: true` | The StorageClass of the PVC does not support volume expansion.                      | Set `server.storage` back to the previous value, or ask the cloud administrator to set `allowVolumeExpansion: true` in the StorageClass. PVCs are not changed.                                |
+| `timeout waiting for server <N> PVC resize`                                      | The volume of server `<N>` was not resized, or its pod was not Ready in 10 minutes. | Check the PVC events (`kubectl describe pvc <pvc>`), the storage driver and the pod. Then run the upgrade again with the same `server.storage`: servers that are already resized are skipped. |
+| `server.storage cannot be changed for predefined persistent volumes ...`         | `server.storage` was changed while `server.persistentVolumes` is used.              | Set `server.storage` back to the value from the message. Extend the volumes on the nodes if needed.                                                                                           |
+| Helm: `timed out waiting for the condition`, the Job is still running            | The Job takes longer than `helm upgrade --timeout`.                                 | Increase the deployment timeout, for example, `--timeout 30m` for 3 servers, and run the upgrade again.                                                                                       |
 
 # ACL Issues
 
