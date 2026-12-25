@@ -232,7 +232,11 @@ To avoid using `cluster-wide` rights during the deployment, the following condit
       - apiGroups:
           - netcracker.com
         resources:
-          - "*"
+          - consulacls
+          - consulacls/status
+          - consulkvs
+          - consulkvs/status
+          - sitemanagers
         verbs:
           - create
           - get
@@ -380,6 +384,9 @@ To avoid using `cluster-wide` rights during the deployment, the following condit
           - get
           - patch
     ```
+
+    The `sitemanagers` resource is required only when Disaster Recovery is enabled. Its API group follows the
+    `global.disasterRecovery.siteManagerApiGroup` parameter.
 
 * Pod security policies are created before installation if `enablePodSecurityPolicies` parameter value is set to `true`.
   For more information, refer to [Pod Security Policies](/docs/public/restricted-rights.md#pod-security-policies)
