@@ -11,8 +11,6 @@ rules:
     resources:
       - deployments
       - replicasets
-      - statefulsets
-      - daemonsets
     verbs:
       - get
       - create
@@ -40,7 +38,8 @@ rules:
   - apiGroups:
       - {{ .Values.consulAclConfigurator.apiGroup }}
     resources:
-      - '*'
+      - consulacls
+      - consulkvs
     verbs:
       - get
       - list
@@ -49,6 +48,22 @@ rules:
       - update
       - patch
       - delete
+  - apiGroups:
+      - {{ .Values.consulAclConfigurator.apiGroup }}
+    resources:
+      - consulacls/status
+      - consulkvs/status
+    verbs:
+      - get
+      - update
+      - patch
+  - apiGroups:
+      - {{ .Values.consulAclConfigurator.apiGroup }}
+    resources:
+      - consulacls/finalizers
+      - consulkvs/finalizers
+    verbs:
+      - update
   - apiGroups:
       - coordination.k8s.io
     resources:
