@@ -235,9 +235,13 @@ class ConsulLibrary(object):
         """Fail if the KV key exists in Consul."""
         index, data = self.connect.kv.get(key)
         assert data is None, f'KV key "{key}" should not exist in Consul but was found'
-    def create_backup_with_retry(self, base_url, username, password, verify=None,
+    def create_backup_with_retry(self, base_url, username, password, dbs=None, verify=None,
                                  attempts=3, backup_timeout=120, poll_interval=10):
-        """Create a full backup, retrying the whole backup up to ``attempts`` times.
+        """Create a backup, retrying the whole backup up to ``attempts`` times.
+
+        Without ``dbs`` the backup is full; when ``dbs`` (a list of datacenter
+        names) is given, the POST /backup is sent with a ``{"dbs": [...]}`` body
+        and creates a granular backup.
 
         A backup attempt is considered failed when the POST fails / is not 200,
         when the backup is reported as failed, or when it does not reach a
@@ -255,9 +259,11 @@ class ConsulLibrary(object):
         if verify is None:
             verify = BACKUP_CA_CERT_PATH if str(base_url).startswith('https') else True
         last_error = 'no attempt was made'
+        json_body = {'dbs': dbs} if dbs is not None else None
         for attempt in range(1, attempts + 1):
             try:
-                response = requests.post(f'{base_url}/backup', auth=auth, verify=verify, timeout=30)
+                response = requests.post(f'{base_url}/backup', auth=auth, json=json_body,
+                                          verify=verify, timeout=30)
             except requests.exceptions.RequestException as e:
                 last_error = f'POST /backup failed: {e}'
                 self.builtin.log(f'Backup attempt {attempt}/{attempts}: {last_error}', 'WARN')
