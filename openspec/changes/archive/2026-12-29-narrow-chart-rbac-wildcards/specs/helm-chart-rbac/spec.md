@@ -59,15 +59,16 @@ These permissions SHALL equal the `+kubebuilder:rbac` markers of the operator's 
   listed above, and no other role grants it
 - **THEN** the Kubernetes API denies the request
 
-### Requirement: ACL Configurator Has No StatefulSet or DaemonSet Access
+### Requirement: ACL Configurator Has No Workload or Core Resource Access
 
-The ACL configurator `ClusterRole` SHALL NOT grant any permission on `apps` `statefulsets` or `daemonsets`, because the
-ACL configurator does not use these kinds.
+The ACL configurator `ClusterRole` SHALL NOT grant any permission on the `apps` API group. On the core API group it SHALL
+grant only `create` and `patch` on `events`, because the ACL configurator does not use other core resources.
 
-#### Scenario: Rendered apps rule
+#### Scenario: Rendered apps and core rules
 
 - **WHEN** the chart is rendered with `consulAclConfigurator.enabled: true` and `global.restrictedEnvironment: false`
-- **THEN** the `apps` rule of the ACL configurator `ClusterRole` lists only `deployments` and `replicasets`
+- **THEN** the ACL configurator `ClusterRole` has no rule for `apps`
+- **AND** its only resource in the core API group is `events` with `create` and `patch`
 
 ### Requirement: Existing Permissions Preserved
 
@@ -76,7 +77,7 @@ Except for the ACL configurator rules described above, the change SHALL NOT alte
 #### Scenario: Render comparison
 
 - **WHEN** the output of `helm template` before and after the change is compared for the default values and each profile
-- **THEN** the only differences are in the custom resource rules and the `apps` rule of the ACL configurator `ClusterRole`
+- **THEN** the only differences are in the custom resource, `apps` and core rules of the ACL configurator `ClusterRole`
 
 ### Requirement: Hook Roles Reviewed Separately
 

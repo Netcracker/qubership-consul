@@ -18,15 +18,16 @@ manifests for restricted environments repeat it.
   - `consulacls/status`, `consulkvs/status`: `get`, `update`, `patch`;
   - `consulacls/finalizers`, `consulkvs/finalizers`: `update`.
 - These rules equal the `+kubebuilder:rbac` markers of both reconcilers and the generated `config/rbac/role.yaml`.
-- In the same `ClusterRole`, remove `statefulsets` and `daemonsets` from the `apps` rule. The ACL configurator neither
-  creates nor reads them. `deployments` and `replicasets` stay.
+- In the same `ClusterRole`, remove the whole `apps` rule (`deployments`, `replicasets`, `statefulsets`, `daemonsets`) and
+  the core rule (`pods`, `configmaps`, `services`, `persistentvolumeclaims`, `secrets`). The ACL configurator neither
+  creates nor reads these resources. The core `events` rule stays, leader election uses it.
 - Hook roles are reviewed separately from runtime roles. None of them has a wildcard, so none changes.
-- `docs/public/installation.md`, [Deployment Permissions](../../../docs/public/installation.md#deployment-permissions):
+- `docs/public/installation.md`, [Deployment Permissions](../../../../docs/public/installation.md#deployment-permissions):
   replace `resources: "*"` on `netcracker.com` with `consulacls`, `consulacls/status`, `consulkvs`,
   `consulkvs/status` and `sitemanagers`.
 - `docs/public/configs/restricted_consul.yaml` and `docs/public/configs/restricted_consul_openshift.yaml`: make the ACL
-  configurator `ClusterRole` rules equal to the rendered ones. This removes the wildcard, `statefulsets` and `daemonsets`, and adds the `leases` and
-  `events` rules that the chart already has and the examples lack.
+  configurator `ClusterRole` rules equal to the rendered ones. This removes the wildcard, the `apps` rule and the core
+  rule, and adds the `leases` and `events` rules that the chart already has and the examples lack.
 
 **BREAKING:** No. Values, CRDs, role names and images do not change, and the operator keeps every permission it uses.
 Installations with `global.restrictedEnvironment: true` use a `ClusterRole` created by an administrator. It keeps

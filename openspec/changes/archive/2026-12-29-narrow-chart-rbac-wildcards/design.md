@@ -50,14 +50,13 @@ Finalizers are added and removed by an `update` of the main resource. The CRDs e
 **Goals:**
 
 - No `*` in any rendered `Role` or `ClusterRole`, without removing a permission that is in use.
-- No `statefulsets` and `daemonsets` access for the ACL configurator, which does not use these kinds.
+- No access to `apps` workloads and core resources for the ACL configurator, which does not use them. The only core
+  permission left is to write `events`.
 - The installation guide and the restricted-environment examples match the narrowed permissions.
 
 **Non-Goals:**
 
-- Removing other explicit permissions that the code does not use. The same `ClusterRole` grants `apps` `deployments` and
-  `replicasets`, and core `pods`, `configmaps`, `services`, `persistentvolumeclaims` and `secrets` cluster-wide, and the Go code of both
-  containers makes no direct calls to them. See Follow-ups.
+- Removing unused verbs on the custom resources and `leases`, or unused permissions of other roles.
 - Replacing the `ClusterRole` with namespaced `Role`s. The operator can watch CRs in all namespaces.
 - Completing the deployment-user `Role` for kinds and permissions outside `netcracker.com`.
 - Adding a CI job for the wildcard check.
@@ -84,10 +83,11 @@ Finalizers are added and removed by an `update` of the main resource. The CRDs e
    with `--leader-elect`, so an administrator who applies the current examples does not grant the needed `leases` access.
 7. **Check wildcards on parsed YAML, not with `grep`.** A text search over rendered output also matches CRD descriptions
    and does not tell which object a rule belongs to.
-8. **Remove `statefulsets` and `daemonsets` from the ACL configurator `ClusterRole` only.** Neither container refers to
-   these kinds, and no other pod uses this service account. Consul servers and clients do run as a StatefulSet and a
-   DaemonSet, but Helm and other service accounts manage them, so the other roles and the deployment-user `Role` keep
-   these resources. This follows the same change in `qubership-kafka`.
+8. **Remove the `apps` and core rules from the ACL configurator `ClusterRole` only.** Neither container calls these
+   resources, and no other pod uses this service account. The rules included cluster-wide access to `secrets`. The
+   bootstrap token and the CA certificate are mounted as volumes, which needs no RBAC. Leader election uses `leases` and
+   writes `events`, both have their own rules. Helm and other service accounts manage the workloads, so the other roles
+   and the deployment-user `Role` keep these resources.
 
 ## Risks / Trade-offs
 
@@ -110,9 +110,7 @@ None.
 
 ## Follow-ups
 
-Out of scope of this change, each needs its own ticket:
+Out of scope of this change, needs its own ticket:
 
-- Remove the remaining unused `apps` (`deployments`, `replicasets`) and core rules from the ACL configurator
-  `ClusterRole`. They include cluster-wide access to `secrets`, but they are not wildcards.
 - Check `GET /reconcile` of the REST server on an environment. It creates `TokenReview` objects, but the chart binds no
   role with `tokenreviews` to its service account. The wildcard never covered this, because it is another API group.

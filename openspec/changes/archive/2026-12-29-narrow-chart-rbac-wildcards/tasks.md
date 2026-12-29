@@ -14,7 +14,7 @@
 - [x] 1.5 Remove `statefulsets` and `daemonsets` from the `apps` rule of the same template. Check that the rendered rule
   lists only `deployments` and `replicasets`. Do not change other roles
 
-> Covers: ACL Configurator Custom Resource Access, ACL Configurator Has No StatefulSet or DaemonSet Access
+> Covers: ACL Configurator Custom Resource Access, ACL Configurator Has No Workload or Core Resource Access
 
 ---
 
@@ -73,3 +73,17 @@ These tasks need a cluster and are not run locally.
 - [ ] 5.5 Run the integration tests, including the `acl_configurator` suite, and attach the report to the PR
 
 > Covers: ACL Configurator Custom Resource Access
+
+---
+
+## 6. Remaining unused permissions
+
+Supersedes 1.5, which kept `deployments` and `replicasets`.
+
+- [x] 6.1 Check that neither container of the ACL configurator calls `apps` or core resources other than `events`
+- [x] 6.2 Remove the `apps` rule and the core rule (`pods`, `configmaps`, `services`, `persistentvolumeclaims`, `secrets`)
+  from `acl-configurator-clusterrole.yaml`, `restricted_consul.yaml` and `restricted_consul_openshift.yaml`
+- [x] 6.3 Repeat 4.1-4.4 and 4.6. Only the ACL configurator `ClusterRole` may differ from the previous render
+- [ ] 6.4 Repeat section 5 on an environment with the new role
+
+> Covers: ACL Configurator Has No Workload or Core Resource Access, Existing Permissions Preserved
