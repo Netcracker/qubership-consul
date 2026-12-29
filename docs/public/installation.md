@@ -1141,6 +1141,7 @@ The section lists the configurable parameters of the Consul chart and their defa
 | INFRA_CONSUL_FS_GROUP               | integer | no        |                    | Specifies group ID used inside Consul pods.                                       |
 | INFRA_CONSUL_REPLICAS               | integer | no        |                    | Specifies Consul replicas count.                                                  |
 | INFRA_CONSUL_RESTRICTED_ENVIRONMENT | boolean | no        | `false`            | Specifies whether the Consul service is to be deployed in restricted environment. |
+| CONSUL_NATIVE_TOKEN_ENABLED         | boolean | no        | `false`            | Whether the [Consul IdP Proxy](#consul-idp-proxy) accepts native Consul tokens.   |
 | GATEWAY_SYSTEM_TYPE                 | string  | no        | `"legacy-ingress"` | Identifies whether to deploy HTTPRoute or Ingress resources, or both.             |
 
 **Note**: The `GATEWAY_SYSTEM_TYPE` parameter is not defined in the `values.yaml` of the `consul-service` chart, because it is
@@ -2165,6 +2166,9 @@ log in to the Consul UI at the platform IdP. Before the upgrade, do one of the f
   cannot log in to the UI.
 * Set `idpProxy.enabled: false` to keep the UI without the proxy.
 
+The proxy rejects requests with a native Consul token and no IdP login. If services call Consul through the UI Ingress or
+HTTPRoute with their own tokens, set `CONSUL_NATIVE_TOKEN_ENABLED: true` before the upgrade, otherwise they get `401`.
+
 ## CRD Upgrade
 
 Custom resource definition `ConsulACL` should be upgraded before the installation if there are any changes.
@@ -2395,10 +2399,22 @@ store. The Secret is optional and is not a deploy parameter.
 A user opens `/auth/login` to log in at the IdP. API clients can send `Authorization: Bearer <JWT>` of the IdP: the
 proxy recognizes it by the `iss` claim.
 
-Only the IdP users are authenticated by the proxy. Any other request — a service with its own Consul token (for example
-from `applications-k8s-m2m`) in `X-Consul-Token`, `Authorization` or `?token=`, a `/v1/acl/login` call, an API call
-without a token — is passed to Consul unchanged, so the services keep working through the Ingress as before. Consul
-checks such requests with its ACLs; make sure that the anonymous token has no rights.
+### Access With a Native Consul Token
+
+By default the proxy answers `401` to a request that has a native Consul token but no IdP session cookie. A native token
+is a token that the client sends itself (for example from `applications-k8s-m2m`, or the bootstrap token) in
+`X-Consul-Token`, `Authorization` or `?token=`. To allow such requests without the IdP login, install Consul with:
+
+```yaml
+CONSUL_NATIVE_TOKEN_ENABLED: true
+```
+
+The proxy then passes these requests to Consul unchanged, and any valid Consul token works through the Ingress or
+HTTPRoute.
+
+The parameter affects only the requests that go through the proxy. Services that call the Consul server service inside
+the cluster (`<fullname>-server:8500`) are not affected. A `/v1/acl/login` call and an API call without a token are passed
+to Consul in both modes. Consul checks them with its ACLs; make sure that the anonymous token has no rights.
 
 ## Consul Authentication Method
 

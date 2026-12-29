@@ -7,8 +7,8 @@
 //	consul_idp_token    Consul ACL token (SecretID, AccessorID, expiry) obtained via /v1/acl/login
 //	consul_idp_login    PKCE verifier, state and return path while the login is in progress
 //
-// Requests that do not belong to an IdP user (services with their own Consul token, for example from
-// applications-k8s-m2m) are passed to Consul unchanged.
+// A client's own Consul token without an IdP session is rejected with 401, unless
+// CONSUL_NATIVE_TOKEN_ENABLED=true: then such requests are passed to Consul unchanged.
 //
 // On every browser request the proxy follows the design diagram: check the refresh token TTL, then
 // the Consul token TTL, refresh both through the IdP and /v1/acl/login when one of them is about
@@ -424,16 +424,22 @@ func (s *Server) revokeConsulToken(ctx context.Context, r *http.Request) {
 // ---------------------------------------------------------------- proxy
 
 // handleProxy routes a request. The proxy authenticates only the users of the IdPs: a browser session
-// (cookies) or a Bearer JWT of a configured issuer. Every other request (services with their own Consul
-// token from applications-k8s-m2m or another method, /v1/acl/login, requests without a token) is passed to
-// Consul unchanged, as without the proxy, and Consul decides with its ACLs (default policy deny).
+// (cookies) or a Bearer JWT of a configured issuer. A request with its own Consul token is rejected unless
+// native tokens are enabled. Other requests (/v1/acl/login, API calls without a token) are passed to Consul
+// unchanged, and Consul decides with its ACLs (default policy deny).
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if raw, ok := s.idpBearer(r); ok {
 		s.proxyBearer(w, r, raw)
 		return
 	}
 	if !hasSessionCookie(r) {
-		if hasClientCredentials(r) || !isNavigation(r) {
+		native := hasClientCredentials(r)
+		if native && !s.cfg.ConsulNativeTokenEnabled {
+			s.log.Info("native Consul token rejected", "method", r.Method, "path", r.URL.Path)
+			unauthorized(w, "", "native Consul tokens are disabled, log in at the IdP")
+			return
+		}
+		if native || !isNavigation(r) {
 			s.passThrough(w, r)
 			return
 		}
@@ -477,7 +483,7 @@ func (s *Server) passThrough(w http.ResponseWriter, r *http.Request) {
 }
 
 // idpBearer returns the token of an Authorization: Bearer JWT whose iss is the configured issuer. A Bearer value that is not such a JWT (a Consul SecretID, a service account
-// JWT of applications-k8s-m2m) belongs to the client and is passed through.
+// JWT of applications-k8s-m2m) is the client's own credential, see handleProxy.
 func (s *Server) idpBearer(r *http.Request) (string, bool) {
 	scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	raw = strings.TrimSpace(raw)

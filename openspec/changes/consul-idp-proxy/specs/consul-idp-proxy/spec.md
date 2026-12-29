@@ -182,8 +182,8 @@ IdP logout SHALL be logged and SHALL NOT keep the cookies. A `POST` SHALL be sam
 
 A request with `Authorization: Bearer <JWT>` whose `iss` claim equals the configured issuer SHALL be served without
 cookies: the JWT SHALL be verified by the IdP; the proxy SHALL log in to Consul with the auth method, forward
-the request and log the token out after the response. Any other `Authorization` value SHALL be passed through (see
-"Pass-Through of Non-IdP Requests").
+the request and log the token out after the response. Any other `Authorization` value is a
+native Consul token (see "Native Consul Tokens Are Rejected by Default").
 
 #### Scenario: Valid token
 
@@ -197,18 +197,48 @@ the request and log the token out after the response. Any other `Authorization` 
 
 ---
 
+### Requirement: Native Consul Tokens Are Rejected by Default
+
+A native Consul token is a client's own credential: `X-Consul-Token`, an `Authorization` value that is not a JWT of the
+configured issuer, or the `token` query parameter. When `CONSUL_NATIVE_TOKEN_ENABLED` is not `true` (default `false`),
+the proxy SHALL answer a request with a native token and no session cookie with 401 and SHALL NOT call Consul. The chart
+SHALL set the variable from the top-level value `CONSUL_NATIVE_TOKEN_ENABLED`.
+
+#### Scenario: Native token with the default settings
+
+- **WHEN** a client sends a native token in any of the three forms without a session cookie
+- **THEN** the proxy SHALL answer 401 and Consul SHALL NOT receive the request
+
+#### Scenario: Native tokens enabled
+
+- **WHEN** `CONSUL_NATIVE_TOKEN_ENABLED` is `true` and a client sends a native token without a session cookie
+- **THEN** the request SHALL be passed to Consul unchanged
+
+#### Scenario: Native token together with an IdP Bearer
+
+- **WHEN** a client without a session cookie sends a valid IdP JWT in `Authorization: Bearer` and also `X-Consul-Token`
+- **THEN** the request SHALL be served as a Bearer client in both modes, and Consul SHALL NOT receive the client's
+  `X-Consul-Token`
+
+#### Scenario: Direct call inside the cluster
+
+- **WHEN** a service calls the Consul server Service (8500/8501) with its own token
+- **THEN** the request SHALL NOT go through the proxy and the flag SHALL NOT affect it
+
+---
+
 ### Requirement: Pass-Through of Non-IdP Requests
 
 The proxy authenticates only the users of the IdP. A request SHALL be passed to Consul unchanged, except that the
 `Cookie` header is removed, when it carries no session cookie of the proxy, no `Authorization: Bearer` JWT of the
-configured issuer, and either has its own credentials (`X-Consul-Token`, another `Authorization` value, the `token`
-query parameter) or is not a browser navigation. Consul then decides with its ACLs (`default_policy: deny`), as without
-the proxy. This keeps the services that log in with `applications-k8s-m2m` (or any other auth method) working through
-the Ingress without a change. The proxy SHALL NOT log in to Consul for such a request.
+configured issuer, and either has a native Consul token while `CONSUL_NATIVE_TOKEN_ENABLED` is `true`, or has no
+credentials and is not a browser navigation. Consul then decides with its ACLs (`default_policy: deny`), as without
+the proxy. With the flag enabled this keeps the services that log in with `applications-k8s-m2m` (or any other auth
+method) working through the Ingress without a change. The proxy SHALL NOT log in to Consul for such a request.
 
 #### Scenario: m2m service with its own token
 
-- **WHEN** a service sends `X-Consul-Token: <token from applications-k8s-m2m>` without cookies
+- **WHEN** native tokens are enabled and a service sends `X-Consul-Token: <token from applications-k8s-m2m>` without cookies
 - **THEN** Consul SHALL receive the request with that token
 
 #### Scenario: m2m login through the Ingress
@@ -218,7 +248,7 @@ the Ingress without a change. The proxy SHALL NOT log in to Consul for such a re
 
 #### Scenario: Foreign Bearer
 
-- **WHEN** `Authorization: Bearer` carries a Consul SecretID or a JWT of an issuer that is not configured
+- **WHEN** native tokens are enabled and `Authorization: Bearer` carries a Consul SecretID or a JWT of an issuer that is not configured
 - **THEN** the header SHALL reach Consul unchanged
 
 #### Scenario: No credentials

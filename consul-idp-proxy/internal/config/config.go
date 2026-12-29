@@ -21,6 +21,8 @@ type Config struct {
 	ConsulCAFile string
 	// ConsulAuthMethod is the Consul JWT auth method that validates the IdP tokens.
 	ConsulAuthMethod string
+	// ConsulNativeTokenEnabled lets clients without an IdP session use their own Consul token.
+	ConsulNativeTokenEnabled bool
 
 	// OIDCIssuer is the external issuer; it must equal the iss claim of the IdP tokens.
 	OIDCIssuer string
@@ -138,6 +140,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		ListenAddr:               get("LISTEN_ADDR", ":8080"),
 		ConsulCAFile:             get("CONSUL_CA_FILE", ""),
 		ConsulAuthMethod:         get("CONSUL_AUTH_METHOD", "platform-idp"),
+		ConsulNativeTokenEnabled: boolean("CONSUL_NATIVE_TOKEN_ENABLED", false),
 		OIDCIssuer:               strings.TrimSuffix(single("OIDC_ISSUER", required("OIDC_ISSUER")), "/"),
 		OIDCInternalURL:          strings.TrimSuffix(single("OIDC_INTERNAL_URL", get("OIDC_INTERNAL_URL", "")), "/"),
 		OIDCClientID:             single("OIDC_CLIENT_ID", required("OIDC_CLIENT_ID")),

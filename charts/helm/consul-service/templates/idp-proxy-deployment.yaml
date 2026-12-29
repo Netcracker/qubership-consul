@@ -139,6 +139,8 @@ spec:
               value: {{ $consulAddr | quote }}
             - name: CONSUL_AUTH_METHOD
               value: {{ $p.consul.authMethod | quote }}
+            - name: CONSUL_NATIVE_TOKEN_ENABLED
+              value: {{ eq (.Values.CONSUL_NATIVE_TOKEN_ENABLED | toString | lower) "true" | quote }}
             {{- if $tlsOnly }}
             - name: CONSUL_CA_FILE
               value: /etc/idp-proxy/consul-ca/ca.crt

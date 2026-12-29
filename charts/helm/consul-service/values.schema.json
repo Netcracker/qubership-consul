@@ -5213,6 +5213,17 @@
             "title": "The INFRA_CONSUL_RESTRICTED_ENVIRONMENT schema",
             "description": "Specifies whether the Consul service is to be deployed in restricted environment"
         },
+        "CONSUL_NATIVE_TOKEN_ENABLED": {
+            "$id": "#/properties/CONSUL_NATIVE_TOKEN_ENABLED",
+            "type": [
+                "boolean",
+                "string"
+            ],
+            "default": false,
+            "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
+            "title": "The CONSUL_NATIVE_TOKEN_ENABLED schema",
+            "description": "Whether the Consul IdP Proxy accepts requests with a client's own Consul token and without the IdP login"
+        },
         "GATEWAY_SYSTEM_TYPE": {
             "$id": "#/properties/GATEWAY_SYSTEM_TYPE",
             "type": "string",

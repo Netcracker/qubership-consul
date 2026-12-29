@@ -2652,3 +2652,6 @@ DELIMITER: "-"
 # Artifact descriptor version which is installed.
 ARTIFACT_DESCRIPTOR_VERSION: ""  # TO_BE_REPLACED
 PAAS_PLATFORM: KUBERNETES
+# Whether the Consul IdP Proxy accepts requests with a client's own Consul token and no IdP login.
+# false: the proxy answers such requests with 401.
+CONSUL_NATIVE_TOKEN_ENABLED: false

@@ -358,10 +358,51 @@ func (h *harness) session() map[string]any {
 
 // ---------------------------------------------------------------- tests
 
-// Requests that do not belong to an IdP user reach Consul unchanged, as without the proxy (m2m services
-// with a token of applications-k8s-m2m); Consul decides with its ACLs.
-func TestNonIdPRequestsPassThrough(t *testing.T) {
+func enableNativeToken(c *config.Config) { c.ConsulNativeTokenEnabled = true }
+
+// By default a client's own Consul token without an IdP session never reaches Consul.
+func TestNativeTokenRejectedByDefault(t *testing.T) {
 	h := newHarness(t)
+	serviceJWT := h.idp.sign(map[string]any{"iss": "https://kubernetes.default.svc", "sub": "system:serviceaccount:ns:app"})
+	for name, tc := range map[string]struct{ path, header, value string }{
+		"X-Consul-Token":   {"/v1/kv/demo", "X-Consul-Token", "m2m-secret"},
+		"token parameter":  {"/v1/kv/demo?token=m2m-query", "", ""},
+		"bearer SecretID":  {"/v1/kv/demo", "Authorization", "Bearer 00000000-0000-0000-0000-000000000001"},
+		"bearer other JWT": {"/v1/kv/demo", "Authorization", "Bearer " + serviceJWT},
+	} {
+		for _, navigate := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, publicURL+tc.path, nil)
+			if tc.header != "" {
+				req.Header.Set(tc.header, tc.value)
+			}
+			if navigate {
+				req.Header.Set("Sec-Fetch-Mode", "navigate")
+			}
+			if resp := h.do(req); resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s, navigate=%v: status %d, want 401", name, navigate, resp.StatusCode)
+			}
+		}
+	}
+	if _, _, hits := h.consul.last(); hits != 0 {
+		t.Fatalf("rejected requests must not reach Consul, hits %d", hits)
+	}
+
+	// With an IdP session the client's token is ignored and the token of the session is used.
+	h.login()
+	req := httptest.NewRequest(http.MethodGet, publicURL+"/v1/kv/demo", nil)
+	req.Header.Set("X-Consul-Token", "m2m-secret")
+	if resp := h.do(req); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with a session: status %d", resp.StatusCode)
+	}
+	if tok, _, _ := h.consul.last(); tok != "sec-1" {
+		t.Fatalf("with a session: token %q, want sec-1", tok)
+	}
+}
+
+// With CONSUL_NATIVE_TOKEN_ENABLED=true requests that do not belong to an IdP user reach Consul unchanged,
+// as without the proxy (m2m services with a token of applications-k8s-m2m); Consul decides with its ACLs.
+func TestNonIdPRequestsPassThrough(t *testing.T) {
+	h := newHarness(t, enableNativeToken)
 
 	// An API request without credentials goes to Consul with no token (the anonymous token).
 	resp := h.get("/v1/kv/demo", false)
@@ -774,7 +815,7 @@ func TestSafeReturnTo(t *testing.T) {
 }
 
 func TestBearerIssuer(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, enableNativeToken)
 	bearer := func(jwt string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/v1/kv/x", nil)
 		req.Header.Set("Authorization", "Bearer "+jwt)

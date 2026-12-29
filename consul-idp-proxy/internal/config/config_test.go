@@ -43,6 +43,16 @@ func TestIdPErrors(t *testing.T) {
 	}
 }
 
+func TestConsulNativeTokenEnabled(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		cfg, err := load(map[string]string{"OIDC_ISSUER": "https://a.example.com/r", "OIDC_CLIENT_ID": "ui",
+			"CONSUL_NATIVE_TOKEN_ENABLED": value})
+		if err != nil || cfg.ConsulNativeTokenEnabled != want {
+			t.Errorf("%q: cfg=%+v err=%v, want %v", value, cfg, err, want)
+		}
+	}
+}
+
 func TestCookieSecretSources(t *testing.T) {
 	idp := map[string]string{"OIDC_ISSUER": "https://a.example.com/realms/x", "OIDC_CLIENT_ID": "ui"}
 	with := func(extra map[string]string) map[string]string {

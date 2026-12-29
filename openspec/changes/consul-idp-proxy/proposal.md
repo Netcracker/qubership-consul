@@ -19,9 +19,9 @@ in Consul itself (ticket CPREQ-9673).
     `/v1/acl/login`; an expired session sends the user to the IdP login form.
   - Logout (`/auth/logout`) revokes the Consul token and ends the IdP session (back-channel logout).
   - API clients may send `Authorization: Bearer <IdP JWT>`: one-shot login, request, logout; no cache.
-  - Requests that are not from IdP users (services with their own Consul token, e.g. from `applications-k8s-m2m`,
-    `/v1/acl/login`, foreign `Authorization`) are passed to Consul unchanged, so m2m clients keep working through the
-    Ingress as before.
+  - Requests with the client's own Consul token (`X-Consul-Token`, foreign `Authorization`, `?token=`) and no IdP
+    session are rejected with 401. `CONSUL_NATIVE_TOKEN_ENABLED=true` (default `false`) passes them to Consul unchanged,
+    so m2m clients keep working through the Ingress as before.
   - **One IdP**: one issuer, one client and one Consul auth method; a Bearer client is recognized by the `iss` claim.
   - Static status pages (signed out, access denied, sign-in failed) with a strict CSP.
 - Consul ACL Configurator operator: a startup runnable creates and updates the JWT auth method of the platform IdP from
@@ -47,6 +47,8 @@ in Consul itself (ticket CPREQ-9673).
 - `idpProxy.enabled` default changes from `false` to `true`. An installation with `ui.ingress.hosts` gets the proxy in
   front of the UI after the upgrade, the UI then requires an IdP login. Set `idpProxy.enabled: false` to keep the old
   behaviour.
+- With the proxy deployed, requests through the UI Ingress / HTTPRoute with the client's own Consul token get 401. Set
+  `CONSUL_NATIVE_TOKEN_ENABLED: true` to keep them working. Calls to the Consul server Service are not affected.
 - Removed values: `idpProxy.oidc.caSecret`, `idpProxy.oidc.caSecretKey`. The CA comes from `defaultsslcertificate`.
 
 ## Capabilities
@@ -64,7 +66,8 @@ in Consul itself (ticket CPREQ-9673).
 
 - Consul Enterprise OIDC auth method and the built-in UI SSO of Consul.
 - Changes in the Consul server Service (port 8500 stays as is).
-- Restricting which Consul tokens may be used through the Ingress: non-IdP requests are checked by Consul only.
+- Restricting native tokens selectively (by auth method, path or client): `CONSUL_NATIVE_TOKEN_ENABLED` allows all of them
+  or none; the allowed ones are checked by Consul only.
 - A token cache for Bearer clients (see design, open questions).
 - A wider read policy for the UI (nodes, services): `idp-read` stays KV read only.
 

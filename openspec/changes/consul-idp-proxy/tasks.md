@@ -9,12 +9,13 @@
 - [x] 1.7 Reverse proxy: header/query hygiene, no buffering, `Set-Cookie` dropped, `ACL not found` drops the token cookie
 - [x] 1.8 CSRF check for cookie writes and `POST /auth/logout`; safe `return_to`
 - [x] 1.9 Bearer clients: one-shot login, forward, logout
-- [x] 1.9a Pass-through of non-IdP requests (own `X-Consul-Token`, foreign `Authorization`, `?token=`, API without credentials); tests `TestNonIdPRequestsPassThrough`, `TestExpiredSessionIsNotPassedThrough`
+- [x] 1.9a Pass-through of non-IdP requests (own `X-Consul-Token`, foreign `Authorization`, `?token=`, API without credentials; native tokens only with 1.9b enabled); tests `TestNonIdPRequestsPassThrough`, `TestExpiredSessionIsNotPassedThrough`
+- [x] 1.9b `CONSUL_NATIVE_TOKEN_ENABLED` (default `false`): 401 for native Consul tokens without a session; chart value, schema, docs; test `TestNativeTokenRejectedByDefault`
 - [x] 1.10 Status pages with CSP by hash (`page.go`)
 - [x] 1.12 Cookie key kept in a Kubernetes Secret created by the proxy (`internal/kube`, `COOKIE_SECRET_KUBE_NAME`), tests for create, reuse, concurrent create, foreign Secret, API error
 - [x] 1.11 Dockerfile (tests in the build), `dev/` stand with Keycloak and Consul
 
-> Covers: Browser Login With Authorization Code and PKCE, Stateless Encrypted Session, Per-Request Session Logic, Login Denied Without a Role, Logout, Bearer Clients, Upstream Request Hygiene, CSRF Protection, Internal IdP URL, Startup, Endpoints and Responses
+> Covers: Native Consul Tokens Are Rejected by Default, Browser Login With Authorization Code and PKCE, Stateless Encrypted Session, Per-Request Session Logic, Login Denied Without a Role, Logout, Bearer Clients, Upstream Request Hygiene, CSRF Protection, Internal IdP URL, Startup, Endpoints and Responses
 
 ---
 
@@ -23,7 +24,7 @@
 - [x] 2.1 `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_INTERNAL_URL` as single values; a comma- or space-separated list is a configuration error
 - [x] 2.2 One auth method `CONSUL_AUTH_METHOD` in `/v1/acl/login`
 - [x] 2.3 Multi-IdP code removed: `Provider` list, `AuthMethodName`, IdP index in the cookies, `/auth/login?idp=N`
-- [x] 2.4 Bearer: recognize the IdP token by `iss`, other JWTs pass through
+- [x] 2.4 Bearer: recognize the IdP token by `iss`, other JWTs are native credentials (see 1.9b)
 - [x] 2.5 Startup warnings: placeholder client id, unresolved `${…}`, missing CA file
 - [x] 2.6 Tests: `TestBearerIssuer`, `config_test.go` (single IdP, missing settings, lists rejected)
 
@@ -67,7 +68,7 @@
 - [x] 5.1 `.qubership/docker-build-config.cfg`, `push.yml`, `clean.yml`
 - [x] 5.2 `docs/public/installation.md`: section "Consul IdP Proxy"
 - [ ] 5.3 Add the breaking changes to the upgrade notes / release notes
-- [ ] 5.4 Update `overview.en.md` (still describes the auth-bff variant)
+- [x] 5.4 Update `overview.en.md` (was the auth-bff variant), `overview.ru.md` and `summary.*.md` (single IdP, native tokens)
 
 > Covers: CI Image
 
@@ -83,5 +84,6 @@
 - [ ] 6.7 Several replicas share the session
 - [ ] 6.8 `consul-read` and `consul-admin` users get the expected access; a user without the roles gets 403
 - [ ] 6.9 CA from `defaultsslcertificate` used by the proxy and Consul
-- [ ] 6.11 m2m service through the Ingress: `/v1/acl/login` with `applications-k8s-m2m`, then requests with `X-Consul-Token`; anonymous token without rights
+- [ ] 6.12 Default settings: `X-Consul-Token` through the Ingress gets 401, the same call to the Consul server Service works
+- [ ] 6.11 With `CONSUL_NATIVE_TOKEN_ENABLED=true`, m2m service through the Ingress: `/v1/acl/login` with `applications-k8s-m2m`, then requests with `X-Consul-Token`; anonymous token without rights
 - [ ] 6.10 Key Secret: created by the first replica, the same key on all replicas, kept after a redeploy and a pod restart
