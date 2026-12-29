@@ -116,7 +116,7 @@ jobs:
 
       - name: "Chart release"
         id: update-versions
-        uses:  netcracker/qubership-workflow-hub/actions/charts-values-update-action@cf536587a99a23b3614aa4db4bdbf13cf36059b6   # v2.8.3
+        uses:  netcracker/qubership-workflow-hub/actions/charts-values-update-action@ef1c441cc084a98818a0f7376bf9f0557f863d5b   # v2.8.1
         with:
           release-version: ${{ inputs.release }}
           config-file: .github/charts-values-update-config.yaml
