@@ -110,6 +110,9 @@ spec:
               value: "{{ .Values.global.disasterRecovery.backupTimeout }}"
             - name: DISASTER_RECOVERY_RESTORE_TIMEOUT
               value: "{{ .Values.global.disasterRecovery.restoreTimeout }}"
+            # Server readiness delay plus 120s for pod startup
+            - name: DISASTER_RECOVERY_STATEFULSET_TIMEOUT
+              value: "{{ add .Values.server.readinessProbe.initialDelaySeconds 120 }}s"
             - name: DISASTER_RECOVERY_NOWAIT_AS_STRING
               value: "true"
             - name: HEALTH_MAIN_SERVICES_ACTIVE

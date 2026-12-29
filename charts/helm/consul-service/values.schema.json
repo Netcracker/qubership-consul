@@ -876,7 +876,7 @@
                         },
                         "timeout": {
                             "type": "integer",
-                            "default": 600,
+                            "default": 720,
                             "$id": "#/properties/global/properties/disasterRecovery/properties/timeout",
                             "title": "The global.disasterRecovery.timeout schema",
                             "description": "The timeout for switchover process"

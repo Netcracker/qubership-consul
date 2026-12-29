@@ -24,25 +24,35 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
+	"os"
 	"time"
 )
 
 const (
 	interval = 10 * time.Second
 	timeout  = 120 * time.Second
+	// Default server readiness delay (120s) plus 120s for pod startup.
+	defaultStatefulSetTimeout = 240 * time.Second
 )
 
 type KubernetesClient struct {
-	client    *kubernetes.Clientset
-	logger    *logrus.Logger
-	namespace string
+	client             *kubernetes.Clientset
+	logger             *logrus.Logger
+	namespace          string
+	statefulSetTimeout time.Duration
 }
 
 func NewKubernetesClient(namespace string, logger *logrus.Logger) KubernetesClient {
+	statefulSetTimeout, err := time.ParseDuration(os.Getenv("DISASTER_RECOVERY_STATEFULSET_TIMEOUT"))
+	if err != nil {
+		logger.Warnf("StatefulSet timeout specified incorrectly, setting default value - %s. See error: %v", defaultStatefulSetTimeout.String(), err)
+		statefulSetTimeout = defaultStatefulSetTimeout
+	}
 	return KubernetesClient{
-		client:    client.MakeKubeClientSet(),
-		logger:    logger,
-		namespace: namespace,
+		client:             client.MakeKubeClientSet(),
+		logger:             logger,
+		namespace:          namespace,
+		statefulSetTimeout: statefulSetTimeout,
 	}
 }
 
@@ -135,7 +145,7 @@ func (kc KubernetesClient) isStatefulSetReady(name string) bool {
 }
 
 func (kc KubernetesClient) CheckStatefulSetReadiness(name string) error {
-	return wait.PollUntilContextTimeout(context.Background(), interval, timeout, true, func(_ context.Context) (done bool, err error) {
+	return wait.PollUntilContextTimeout(context.Background(), interval, kc.statefulSetTimeout, true, func(_ context.Context) (done bool, err error) {
 		if kc.isStatefulSetReady(name) {
 			return true, nil
 		}

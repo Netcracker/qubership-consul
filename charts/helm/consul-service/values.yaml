@@ -379,7 +379,7 @@ global:
     region: ""
     siteManagerEnabled: true
     siteManagerApiGroup: "netcracker.com"
-    timeout: 600
+    timeout: 720
     backupTimeout: "180s"
     restoreTimeout: "420s"
     afterServices: []
