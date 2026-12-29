@@ -1,0 +1,19 @@
+{% set token = parameters.global.secrets.server.bootstrapToken %}
+{% set config = {
+  "server": true,
+  "datacenter": parameters.global.datacenter,
+  "node_name": "consul-server-" ~ server_id,
+  "bootstrap_expect": servers | length,
+  "retry_join": servers,
+  "advertise_addr": ansible_host,
+  "client_addr": "0.0.0.0",
+  "log_level": parameters.server.logLevel,
+  "encrypt": gossip_key,
+  "ui_config": {"enabled": true},
+  "ports": {"grpc": 8502},
+  "acl": {"enabled": true, "default_policy": "deny", "enable_token_persistence": true,
+          "tokens": {"initial_management": token, "agent": token}}
+} %}
+secrets/consul/server.json: {{ config | to_json | to_json }}
+secrets/consul/extra.json: {{ parameters.server.extraConfig | to_json | to_json }}
+secrets/token/token: {{ token | to_json }}

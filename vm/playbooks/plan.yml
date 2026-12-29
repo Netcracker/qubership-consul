@@ -1,0 +1,78 @@
+---
+# Reads the state of the nodes and prints what apply would do. Changes nothing.
+- name: Inspect the nodes
+  hosts: all
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: [vars.yml]
+  tasks:
+    - name: Check that Docker Compose is installed
+      ansible.builtin.command: docker compose version
+      changed_when: false
+
+    - name: Pull the images
+      ansible.builtin.include_tasks: ../common/tasks/pull.yml
+      when: mode == 'apply'
+
+    - name: Read the gossip key and the identity on the disk
+      ansible.builtin.shell: |
+        if [ -f {{ data_dir }}/serf/local.keyring ]; then tr -d '[]" \n' < {{ data_dir }}/serf/local.keyring | cut -d, -f1; fi
+      register: keyring
+      when: inventory_hostname in groups.server
+      changed_when: false
+      no_log: true
+
+    - name: Read the token of the last installation
+      ansible.builtin.command: cat {{ root }}/current/secrets/token/token
+      register: old_token
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Collect what the servers have in common
+      ansible.builtin.set_fact:
+        known_keys: "{{ groups.server | map('extract', hostvars, ['keyring', 'stdout']) | reject('equalto', '') | unique | list }}"
+      no_log: true
+
+    - name: Refuse what would damage the cluster
+      ansible.builtin.assert:
+        quiet: true
+        that: "{{ item.ok }}"
+        fail_msg: "{{ item.message }}"
+      loop:
+        - ok: "{{ known_keys | length < 2 }}"
+          message: "The data directories belong to different clusters"
+        # Raft keeps the first token, a new value would lock the servers out.
+        - ok: "{{ old_token.stdout in ['', parameters.global.secrets.server.bootstrapToken] }}"
+          message: "global.secrets.server.bootstrapToken cannot be changed after the installation"
+      loop_control:
+        label: "{{ inventory_hostname }}"
+
+    - name: Take the gossip key of the cluster, a new cluster gets a new one
+      ansible.builtin.set_fact:
+        # new_id is random and the same for all nodes of this run.
+        gossip_key: "{{ known_keys | first | default((new_id | hash('md5')) | b64encode) }}"
+        has_data: "{{ known_keys | length > 0 }}"
+      no_log: true
+
+    - name: Render the files
+      ansible.builtin.include_tasks: ../common/tasks/render.yml
+      when: inventory_hostname in groups.server
+
+    - name: Compare
+      ansible.builtin.include_tasks: ../common/tasks/compare.yml
+
+    - name: Refuse to remove a server
+      ansible.builtin.assert:
+        that: todo.server.action != 'remove'
+        quiet: true
+        fail_msg: "{{ inventory_hostname }} runs a Consul server. Removing servers is not supported yet"
+
+    - name: Sort the nodes by what happens to them
+      ansible.builtin.group_by:
+        key: "server_{{ todo.server.action }}"
+      changed_when: false
+
+    - name: Show the plan
+      ansible.builtin.include_tasks: ../common/tasks/show.yml

@@ -1,0 +1,23 @@
+---
+- name: Replace the other servers one by one
+  hosts: server_replace
+  serial: 1
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: [../vars.yml]
+  tasks:
+    # Add your own steps around one server here.
+    - name: Before - the cluster can lose one server
+      ansible.builtin.command: "{{ consul }} operator autopilot state {{ token }}"
+      register: state
+      until: state.rc == 0 and state.stdout is search('Failure Tolerance:\s+[1-9]')
+      retries: 24
+      delay: 5
+      changed_when: false
+
+    - name: Replace
+      ansible.builtin.include_tasks: ../../common/tasks/up.yml
+
+    - name: After - all servers are healthy and vote
+      ansible.builtin.include_tasks: tasks-healthy.yml

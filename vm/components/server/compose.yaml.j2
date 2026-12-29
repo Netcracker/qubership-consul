@@ -1,0 +1,19 @@
+network_mode: host
+user: "100:1000"
+# The entrypoint of the image switches the user and needs root for that.
+entrypoint: ["consul", "agent", "-data-dir=/consul/data", "-config-dir=/run/secrets/consul"]
+stop_grace_period: 60s
+read_only: true
+tmpfs: [/tmp]
+healthcheck:
+  test: ["CMD", "consul", "info", "-token-file=/run/secrets/token/token"]
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+volumes:
+  - ./secrets/consul:/run/secrets/consul:ro
+  - ./secrets/token:/run/secrets/token:ro
+  - {type: bind, source: "{{ data_dir }}", target: /consul/data, bind: {create_host_path: false}}
+  # This file exists only on the right disk. Without the disk Docker cannot start Consul.
+  - {type: bind, source: "{{ data_dir }}/.vm-installer", target: /run/vm-installer-data, read_only: true, bind: {create_host_path: false}}

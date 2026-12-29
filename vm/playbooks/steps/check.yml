@@ -1,0 +1,18 @@
+---
+- name: Verify
+  hosts: server
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: [../vars.yml]
+  tasks:
+    - name: Compare again
+      ansible.builtin.include_tasks: ../../common/tasks/compare.yml
+    - name: The node matches the values
+      ansible.builtin.assert:
+        that: todo.server.action == 'none'
+        quiet: true
+        fail_msg: "{{ inventory_hostname }} differs from the values, see the plan above"
+    - name: The cluster is healthy
+      ansible.builtin.include_tasks: tasks-healthy.yml
+      when: inventory_hostname == groups.server[0]

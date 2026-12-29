@@ -1,0 +1,16 @@
+---
+- name: Autopilot reports a healthy cluster
+  ansible.builtin.command: "{{ consul }} operator autopilot state {{ token }}"
+  register: state
+  until: state.rc == 0 and state.stdout is search('Healthy:\s+true')
+  retries: 60
+  delay: 5
+  changed_when: false
+
+- name: All servers vote
+  ansible.builtin.command: "{{ consul }} operator raft list-peers {{ token }}"
+  register: peers
+  until: peers.rc == 0 and peers.stdout | regex_findall('\strue\s') | length == servers | length
+  retries: 60
+  delay: 5
+  changed_when: false

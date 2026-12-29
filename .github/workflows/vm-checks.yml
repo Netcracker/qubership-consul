@@ -1,0 +1,33 @@
+name: Consul VM installer checks
+on:
+  pull_request:
+    paths: ['vm/**', '.github/workflows/vm-checks.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Test values, inventory and rendered files
+        run: |
+          python3 -m venv /tmp/venv
+          . /tmp/venv/bin/activate
+          pip install -r vm/requirements.txt
+          python -m unittest discover -s vm/tests -p 'test_*.py'
+          cd vm/playbooks
+          for playbook in plan apply verify; do
+            ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, "$playbook.yml"
+          done
+      - name: Build the archive and start it
+        run: |
+          bash vm/dev-kit/package.sh 0.0.0
+          cd "$(mktemp -d)"
+          unzip -q "$GITHUB_WORKSPACE/vm/dist/qubership-consul-vm-0.0.0.zip"
+          . /tmp/venv/bin/activate
+          ./qubership-consul-vm-0.0.0/deploy.py --help

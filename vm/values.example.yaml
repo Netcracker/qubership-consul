@@ -1,0 +1,20 @@
+# Copy to values.yaml. Everything that is not here has a default in defaults.yaml.
+# ${NAME} is replaced with an environment variable. You can also write a password as it is,
+# then keep the file private.
+nodes:                            # IPv4 addresses, Consul advertises them
+  - {name: node1, host: 10.0.0.1}
+  - {name: node2, host: 10.0.0.2}
+  - {name: node3, host: 10.0.0.3}
+
+ssh:
+  user: ubuntu                    # may run sudo without a password
+  keyFile: ~/.ssh/id_rsa          # relative paths start at this file
+
+parameters:
+  global:
+    secrets:
+      server:
+        bootstrapToken: ${CONSUL_BOOTSTRAP_TOKEN}   # a UUID
+  server:
+    storage:
+      path: /var/opt/consul       # an own disk, writable for UID 100

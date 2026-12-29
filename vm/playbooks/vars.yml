@@ -1,0 +1,6 @@
+---
+component: server
+root: "/opt/qubership-{{ product }}/{{ component }}"
+target: "{{ root }}/releases/{{ rendered[component].release }}"
+consul: "docker exec {{ components.server.project }}-server-1 consul"
+token: "-token-file=/run/secrets/token/token"

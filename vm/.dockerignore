@@ -1,0 +1,4 @@
+dev-kit
+dist
+tests
+**/__pycache__

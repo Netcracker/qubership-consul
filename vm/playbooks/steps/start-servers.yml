@@ -1,0 +1,17 @@
+---
+- name: Start servers that are missing, broken or stopped
+  hosts: server
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files: [../vars.yml]
+  tasks:
+    - name: Mark the data directory, so that Consul cannot start without its disk
+      ansible.builtin.copy:
+        content: "server/{{ server_id }}\n"
+        dest: "{{ data_dir }}/.vm-installer"
+        mode: "0444"
+
+    - name: Start
+      ansible.builtin.include_tasks: ../../common/tasks/up.yml
+      when: todo.server.action == 'start'

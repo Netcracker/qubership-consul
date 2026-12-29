@@ -1,0 +1,4 @@
+# Site files of the dev-kit: keys and passwords
+/dev-kit/site*/
+/dist/
+__pycache__/
