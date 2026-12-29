@@ -58,6 +58,11 @@ spec:
               FULLNAME="{{ template "consul.fullname" . }}"
               SERVER_STS_NAME="${FULLNAME}-server"
               RESIZE_TIMEOUT=600
+              # Time for kubelet to resize the file system, online or after the volume is mounted again.
+              ONLINE_RESIZE_TIMEOUT=120
+              REMOUNT_RESIZE_TIMEOUT=60
+              RESIZE_FINALIZER="netcracker.com/consul-pvc-resize"
+              HELD_POD=""
               RECREATE_STS=false
 
               log() { echo "[resource-migrator] $*"; }
@@ -118,8 +123,53 @@ spec:
                 done
               }
 
+              # Sleeps $1 seconds in short steps, so the job reacts to SIGTERM, but not longer than until $2.
+              pause() {
+                local end=$(( $(date +%s) + $1 ))
+                while [ "$(date +%s)" -lt "$end" ] && [ "$(date +%s)" -lt "$2" ]; do sleep 5; done
+              }
+
+              # Stops pod $1 and keeps it with a finalizer: the StatefulSet cannot recreate it, so the volume is detached.
+              hold_pod() {
+                local patch
+                patch="$(kubectl -n "$NAMESPACE" get pod "$1" -o json | jq -c --arg f "$RESIZE_FINALIZER" \
+                  '{metadata: {finalizers: ((.metadata.finalizers // []) - [$f] + [$f])}}')" || return 1
+                HELD_POD="$1"
+                kubectl -n "$NAMESPACE" patch pod "$1" --type=merge -p "$patch" || return 1
+                kubectl -n "$NAMESPACE" delete pod "$1" --wait=false || return 1
+                while [ "$(date +%s)" -lt "$2" ]; do
+                  if kubectl -n "$NAMESPACE" get pod "$1" -o json | jq -e '.metadata.deletionTimestamp != null and
+                      ([.status.initContainerStatuses[]?, .status.containerStatuses[]? | select(.state.running)] | length) == 0' >/dev/null; then
+                    return 0
+                  fi
+                  sleep 5
+                done
+                return 1
+              }
+
+              # Removes the finalizer from the held pod, so the StatefulSet recreates it.
+              release_pod() {
+                local attempt json patch
+                [ -n "$HELD_POD" ] || return 0
+                for attempt in 1 2 3; do
+                  if json="$(kubectl -n "$NAMESPACE" get pod "$HELD_POD" --ignore-not-found -o json)"; then
+                    patch="$(printf '%s' "$json" | jq -c --arg f "$RESIZE_FINALIZER" \
+                      'select(.metadata.finalizers // [] | index($f)) | {metadata: {finalizers: (.metadata.finalizers - [$f])}}')"
+                    if [ -z "$patch" ] || kubectl -n "$NAMESPACE" patch pod "$HELD_POD" --type=merge -p "$patch"; then
+                      HELD_POD=""
+                      return 0
+                    fi
+                  fi
+                  sleep 2
+                done
+                log "Cannot remove finalizer $RESIZE_FINALIZER from pod $HELD_POD"
+                return 1
+              }
+              trap release_pod EXIT
+              trap 'exit 143' TERM
+
               resize_server() {
-                local i="$1" pvc pod json capacity deadline restarted=false
+                local i="$1" pvc pod json capacity deadline now restart_at="" delay=30
                 pvc="$(pvc_name "$i")"
                 pod="$(pod_name "$i")"
                 deadline=$(( $(date +%s) + RESIZE_TIMEOUT ))
@@ -134,12 +184,19 @@ spec:
                     log "PVC $pvc resized"
                     return 0
                   fi
-                  # The file system is resized when the volume is mounted again.
-                  if ! $restarted && printf '%s' "$json" | jq -e '[.status.conditions[]?.type] | index("FileSystemResizePending")' >/dev/null; then
-                    wait_others_ready "$i" "$deadline" || fail "timeout waiting for server $i PVC resize"
-                    log "Restarting pod $pod to finish the file system resize"
-                    kubectl -n "$NAMESPACE" delete pod "$pod" --wait=false
-                    restarted=true
+                  now="$(date +%s)"
+                  # FileSystemResizePending is also set during an online resize, so restart the pod only if it does not finish.
+                  if printf '%s' "$json" | jq -e '[.status.conditions[]?.type] | index("FileSystemResizePending")' >/dev/null; then
+                    if [ -z "$restart_at" ]; then
+                      log "Waiting for the online file system resize of PVC $pvc"
+                      restart_at=$(( now + ONLINE_RESIZE_TIMEOUT ))
+                    elif [ "$now" -ge "$restart_at" ] && wait_others_ready "$i" "$now"; then
+                      log "Holding pod $pod down for ${delay}s to mount the volume again"
+                      if hold_pod "$pod" "$deadline"; then pause "$delay" "$deadline"; fi
+                      release_pod || fail "cannot release pod $pod"
+                      delay=$(( delay * 2 ))
+                      restart_at=$(( $(date +%s) + REMOUNT_RESIZE_TIMEOUT ))
+                    fi
                   fi
                   [ "$(date +%s)" -lt "$deadline" ] || fail "timeout waiting for server $i PVC resize"
                   sleep 5
@@ -181,6 +238,12 @@ spec:
                   [ "$(to_bytes "$current")" -eq "$DESIRED_BYTES" ] && return 0
                   fail "server.storage cannot be changed for predefined persistent volumes (server.persistentVolumes): current is $current, desired is $DESIRED_STORAGE. Set server.storage back to $current"
                 fi
+
+                # A killed run may have left a held pod.
+                for i in $(seq 0 $((REPLICAS - 1))); do
+                  HELD_POD="$(pod_name "$i")"
+                  release_pod || fail "cannot release pod $(pod_name "$i")"
+                done
 
                 # Check all PVCs before changing any of them.
                 for i in $(seq 0 $((REPLICAS - 1))); do

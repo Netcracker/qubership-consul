@@ -453,8 +453,10 @@ The pre-upgrade `resource-migrator` Job resizes the existing PVCs; no new PVCs a
 1. It checks all server PVCs first. If any PVC is larger than `server.storage`, the Job fails and nothing is changed.
 2. It resizes the PVCs one server at a time, the leader server last.
    Most storage drivers resize the volume online, without a restart.
-   If a PVC reports `FileSystemResizePending`, the Job waits until all other servers are Ready and then restarts
-   the pod of this server, so the file system is resized when the volume is mounted again.
+   If a PVC still reports `FileSystemResizePending` after 2 minutes, the Job waits until all other servers are Ready,
+   stops the pod of this server and holds it down for 30 seconds with the `netcracker.com/consul-pvc-resize` finalizer.
+   This gives the volume time to detach from the node; the file system is resized when the volume is mounted again.
+   If it does not help in 1 minute, the Job repeats this with a twice longer hold.
 3. For each server it waits up to 10 minutes until the PVC has the new size and the pod is Ready.
 4. It deletes the server StatefulSet with `--cascade=orphan` (pods and PVCs are kept), and Helm recreates it with the
    new size in `volumeClaimTemplates`.
