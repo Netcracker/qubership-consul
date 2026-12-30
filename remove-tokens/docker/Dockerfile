@@ -39,7 +39,7 @@ RUN go mod tidy && go mod download
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GO111MODULE=on go build -a -o manager remove-tokens.go
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG APK_REPO
 
