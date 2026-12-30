@@ -2421,10 +2421,10 @@ consulAclConfigurator:
 # The JWT auth method (consul.authMethod), the policies, roles and binding rules of the IdP roles (acl.idpRoles) are
 # created at deploy time by the Consul ACL Configurator operator.
 #
-# The proxy is deployed by default, but only when the address of the UI is known (publicUrl or ui.ingress.hosts) and
-# the Consul ACL Configurator is enabled (consulAclConfigurator.enabled); set enabled: false to keep the UI without it.
+# The proxy is disabled by default. With enabled: true it is deployed only when the address of the UI is known (publicUrl
+# or ui.ingress.hosts) and the Consul ACL Configurator is enabled (consulAclConfigurator.enabled).
 idpProxy:
-  enabled: true
+  enabled: false
   dockerImage: ghcr.io/netcracker/qubership-consul-idp-proxy:main
   replicas: 2
   # External URL of the Consul UI without a path. Empty: https://<the first host of ui.ingress.hosts>.
@@ -2487,6 +2487,9 @@ idpProxy:
   consulTokenRefreshBefore: 2m
   # Hard limit of the session regardless of the IdP.
   sessionMaxAge: 12h
+  # Whether the proxy accepts requests with a client's own Consul token and no IdP login.
+  # false: the proxy answers such requests with 401.
+  nativeTokenEnabled: false
   # debug, info, warn, error
   logLevel: info
   # Additional environment variables of the proxy, a map name: value.
@@ -2652,6 +2655,3 @@ DELIMITER: "-"
 # Artifact descriptor version which is installed.
 ARTIFACT_DESCRIPTOR_VERSION: ""  # TO_BE_REPLACED
 PAAS_PLATFORM: KUBERNETES
-# Whether the Consul IdP Proxy accepts requests with a client's own Consul token and no IdP login.
-# false: the proxy answers such requests with 401.
-CONSUL_NATIVE_TOKEN_ENABLED: false

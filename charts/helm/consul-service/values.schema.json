@@ -4254,7 +4254,7 @@
                         "boolean",
                         "string"
                     ],
-                    "default": true,
+                    "default": false,
                     "$id": "#/properties/idpProxy/properties/enabled",
                     "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
                     "title": "The idpProxy.enabled schema",
@@ -4482,6 +4482,17 @@
                     "$id": "#/properties/idpProxy/properties/sessionMaxAge",
                     "title": "The idpProxy.sessionMaxAge schema",
                     "description": "Maximum age of the browser session regardless of the IdP refresh token lifetime"
+                },
+                "nativeTokenEnabled": {
+                    "type": [
+                        "boolean",
+                        "string"
+                    ],
+                    "default": false,
+                    "$id": "#/properties/idpProxy/properties/nativeTokenEnabled",
+                    "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
+                    "title": "The idpProxy.nativeTokenEnabled schema",
+                    "description": "Whether the IdP proxy accepts requests with a client's own Consul token and without the IdP login"
                 },
                 "logLevel": {
                     "type": "string",
@@ -5212,17 +5223,6 @@
             "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
             "title": "The INFRA_CONSUL_RESTRICTED_ENVIRONMENT schema",
             "description": "Specifies whether the Consul service is to be deployed in restricted environment"
-        },
-        "CONSUL_NATIVE_TOKEN_ENABLED": {
-            "$id": "#/properties/CONSUL_NATIVE_TOKEN_ENABLED",
-            "type": [
-                "boolean",
-                "string"
-            ],
-            "default": false,
-            "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
-            "title": "The CONSUL_NATIVE_TOKEN_ENABLED schema",
-            "description": "Whether the Consul IdP Proxy accepts requests with a client's own Consul token and without the IdP login"
         },
         "GATEWAY_SYSTEM_TYPE": {
             "$id": "#/properties/GATEWAY_SYSTEM_TYPE",

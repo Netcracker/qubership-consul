@@ -33,7 +33,7 @@ The proxy is its own Deployment with its own Service. The UI Ingress / HTTPRoute
 
 ### 1a. Native Consul tokens are rejected unless enabled
 
-`CONSUL_NATIVE_TOKEN_ENABLED` (proxy variable and top-level chart value, default `false`) controls requests that carry
+`CONSUL_NATIVE_TOKEN_ENABLED` (chart value `idpProxy.nativeTokenEnabled`, default `false`) controls requests that carry
 the client's own Consul token and no session cookie. By default the proxy answers them with 401 and does not call
 Consul, so access through the Ingress requires the IdP login. With `true`, services (m2m, `applications-k8s-m2m`) work
 through the Ingress as before the proxy.
@@ -139,10 +139,10 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
 
 ### 7. Chart defaults for the platform
 
-- `idpProxy.enabled: true`, but `consul.idpProxy.enabled` is true only when `publicUrl` is known (`idpProxy.publicUrl`
-  or `https://<first host of ui.ingress.hosts>`) and `consulAclConfigurator.enabled` is true. Without a UI address there
-  is nothing to log in to, without the operator there is no auth method and no roles; in both cases nothing is deployed
-  and the UI stays as it was.
+- `idpProxy.enabled: false`. When it is set to `true`, `consul.idpProxy.enabled` is true only when `publicUrl` is
+  known (`idpProxy.publicUrl` or `https://<first host of ui.ingress.hosts>`) and `consulAclConfigurator.enabled` is
+  true. Without a UI address there is nothing to log in to, without the operator there is no auth method and no roles;
+  in both cases nothing is deployed and the UI stays as it was.
 - Default issuer `https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}` (substituted by the deployment tooling) and
   client `consul-ui` (a placeholder; the proxy logs a warning for it and for an unresolved `${…}`).
 - JWKS URL: `consul.jwksUrl`, else `<internalUrl or issuer>/protocol/openid-connect/certs`.
@@ -182,8 +182,8 @@ Resolves the earlier open question "A: extend ConsulACL with auth_methods / B: o
 6. **Refresh token rotation** ("Revoke Refresh Token") would make parallel refreshes fail with `invalid_grant`; off on
    the stand.
 7. **Read level is KV only.** `idp-read` does not show nodes and services in the UI; decided to keep it so.
-8. **Placeholder defaults**: with `ui.ingress.hosts` set and the default client `consul-ui` not created in the IdP,
-   the UI becomes unusable after the upgrade until the client exists or `idpProxy.enabled: false` is set.
+8. **Placeholder defaults**: with the proxy enabled and the default client `consul-ui` not created in the IdP, the UI is
+   unusable until the client exists or `idpProxy.enabled: false` is set.
 
 ## Open Questions
 

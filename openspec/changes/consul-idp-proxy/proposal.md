@@ -20,7 +20,7 @@ in Consul itself (ticket CPREQ-9673).
   - Logout (`/auth/logout`) revokes the Consul token and ends the IdP session (back-channel logout).
   - API clients may send `Authorization: Bearer <IdP JWT>`: one-shot login, request, logout; no cache.
   - Requests with the client's own Consul token (`X-Consul-Token`, foreign `Authorization`, `?token=`) and no IdP
-    session are rejected with 401. `CONSUL_NATIVE_TOKEN_ENABLED=true` (default `false`) passes them to Consul unchanged,
+    session are rejected with 401. `idpProxy.nativeTokenEnabled: true` (default `false`) passes them to Consul unchanged,
     so m2m clients keep working through the Ingress as before.
   - **One IdP**: one issuer, one client and one Consul auth method; a Bearer client is recognized by the `iss` claim.
   - Static status pages (signed out, access denied, sign-in failed) with a strict CSP.
@@ -31,7 +31,7 @@ in Consul itself (ticket CPREQ-9673).
   - `idpProxy` block: Deployment, Service (port 80 → 8080), ServiceAccount + Role for the cookie key (the proxy creates the Secret
     `<fullname>-idp-proxy-session-key` on the first start; the chart does not generate keys),
     `ConsulACL` with the policies, roles and binding rules of the IdP roles.
-  - `idpProxy.enabled` is `true` by default, but the proxy is deployed only when the UI address is known
+  - `idpProxy.enabled` is `false` by default. When it is `true`, the proxy is deployed only when the UI address is known
     (`idpProxy.publicUrl` or the first host of `ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`.
   - `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl`, `consul.jwksUrl` are single strings; a list is rejected by the
     values schema.
@@ -44,11 +44,8 @@ in Consul itself (ticket CPREQ-9673).
 
 **BREAKING:** Yes, for installations that set or rely on the previous `idpProxy` values.
 
-- `idpProxy.enabled` default changes from `false` to `true`. An installation with `ui.ingress.hosts` gets the proxy in
-  front of the UI after the upgrade, the UI then requires an IdP login. Set `idpProxy.enabled: false` to keep the old
-  behaviour.
 - With the proxy deployed, requests through the UI Ingress / HTTPRoute with the client's own Consul token get 401. Set
-  `CONSUL_NATIVE_TOKEN_ENABLED: true` to keep them working. Calls to the Consul server Service are not affected.
+  `idpProxy.nativeTokenEnabled: true` to keep them working. Calls to the Consul server Service are not affected.
 - Removed values: `idpProxy.oidc.caSecret`, `idpProxy.oidc.caSecretKey`. The CA comes from `defaultsslcertificate`.
 
 ## Capabilities
@@ -66,7 +63,7 @@ in Consul itself (ticket CPREQ-9673).
 
 - Consul Enterprise OIDC auth method and the built-in UI SSO of Consul.
 - Changes in the Consul server Service (port 8500 stays as is).
-- Restricting native tokens selectively (by auth method, path or client): `CONSUL_NATIVE_TOKEN_ENABLED` allows all of them
+- Restricting native tokens selectively (by auth method, path or client): `idpProxy.nativeTokenEnabled` allows all of them
   or none; the allowed ones are checked by Consul only.
 - A token cache for Bearer clients (see design, open questions).
 - A wider read policy for the UI (nodes, services): `idp-read` stays KV read only.

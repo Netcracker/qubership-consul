@@ -406,8 +406,8 @@ Empty when neither is set.
 
 {{/*
 "true" when the IdP proxy is deployed: idpProxy.enabled, the address of the UI is known and the Consul ACL Configurator
-is enabled. The proxy is enabled by default, but there is nothing to log in to without the UI address, and without the
-operator there are no auth methods and roles to log in with, so such an installation is left as it was.
+is enabled. There is nothing to log in to without the UI address, and without the operator there are no auth methods and
+roles to log in with, so such an installation is left as it was.
 */}}
 {{- define "consul.idpProxy.enabled" -}}
     {{- $p := default dict .Values.idpProxy -}}

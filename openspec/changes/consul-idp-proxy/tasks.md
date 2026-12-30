@@ -10,7 +10,7 @@
 - [x] 1.8 CSRF check for cookie writes and `POST /auth/logout`; safe `return_to`
 - [x] 1.9 Bearer clients: one-shot login, forward, logout
 - [x] 1.9a Pass-through of non-IdP requests (own `X-Consul-Token`, foreign `Authorization`, `?token=`, API without credentials; native tokens only with 1.9b enabled); tests `TestNonIdPRequestsPassThrough`, `TestExpiredSessionIsNotPassedThrough`
-- [x] 1.9b `CONSUL_NATIVE_TOKEN_ENABLED` (default `false`): 401 for native Consul tokens without a session; chart value, schema, docs; test `TestNativeTokenRejectedByDefault`
+- [x] 1.9b `CONSUL_NATIVE_TOKEN_ENABLED` (default `false`): 401 for native Consul tokens without a session; chart value `idpProxy.nativeTokenEnabled`, schema, docs; test `TestNativeTokenRejectedByDefault`
 - [x] 1.10 Status pages with CSP by hash (`page.go`)
 - [x] 1.12 Cookie key kept in a Kubernetes Secret created by the proxy (`internal/kube`, `COOKIE_SECRET_KUBE_NAME`), tests for create, reuse, concurrent create, foreign Secret, API error
 - [x] 1.11 Dockerfile (tests in the build), `dev/` stand with Keycloak and Consul
@@ -53,7 +53,7 @@
 - [x] 4.4 `idp-proxy-acl.yaml`: `ConsulACL` with the IdP roles, binding rules of the auth method
 - [x] 4.4a `idpProxy.acl.idpRoles` restored in values and schema, defaults `consul-read` / `consul-admin` (also when the block is missing)
 - [x] 4.5 Operator env `IDP_AUTH_METHOD_NAME`, `IDP_JWKS_URL`, `IDP_BOUND_ISSUER`, `IDP_BOUND_AUDIENCES`, `IDP_USERNAME_CLAIM`, `IDP_JWKS_CA_DIR` (optional Secret)
-- [x] 4.6 `values.yaml`, `values.schema.json`: `enabled: true`, string values `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl`, `consul.jwksUrl`, removed `caSecret`, `caSecretKey`
+- [x] 4.6 `values.yaml`, `values.schema.json`: `enabled: false`, string values `oidc.issuer`, `oidc.clientId`, `oidc.internalUrl`, `consul.jwksUrl`, removed `caSecret`, `caSecretKey`
 - [x] 4.7 Render fails for a list in these values (schema) and for an empty issuer or client (`required`)
 - [x] 4.8 The proxy is not deployed when `consulAclConfigurator.enabled` is false (`consul.idpProxy.enabled`)
 - [x] 4.9a `helm lint` / `helm template`: UI host with defaults, operator disabled, default / custom / empty IdP roles

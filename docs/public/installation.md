@@ -1141,7 +1141,6 @@ The section lists the configurable parameters of the Consul chart and their defa
 | INFRA_CONSUL_FS_GROUP               | integer | no        |                    | Specifies group ID used inside Consul pods.                                       |
 | INFRA_CONSUL_REPLICAS               | integer | no        |                    | Specifies Consul replicas count.                                                  |
 | INFRA_CONSUL_RESTRICTED_ENVIRONMENT | boolean | no        | `false`            | Specifies whether the Consul service is to be deployed in restricted environment. |
-| CONSUL_NATIVE_TOKEN_ENABLED         | boolean | no        | `false`            | Whether the [Consul IdP Proxy](#consul-idp-proxy) accepts native Consul tokens.   |
 | GATEWAY_SYSTEM_TYPE                 | string  | no        | `"legacy-ingress"` | Identifies whether to deploy HTTPRoute or Ingress resources, or both.             |
 
 **Note**: The `GATEWAY_SYSTEM_TYPE` parameter is not defined in the `values.yaml` of the `consul-service` chart, because it is
@@ -2157,17 +2156,16 @@ of the target version before the upgrade.
 
 ## Upgrade to a Version With the Consul IdP Proxy
 
-The [Consul IdP Proxy](#consul-idp-proxy) is enabled by default. If `ui.ingress.hosts` is set and
-`consulAclConfigurator.enabled` is `true`, the UI Ingress or HTTPRoute points to the proxy after the upgrade, and users
-log in to the Consul UI at the platform IdP. Before the upgrade, do one of the following:
-
-* Create the client `idpProxy.oidc.clientId` in the IdP with the redirect URI `<publicUrl>/auth/callback`, set
-  `idpProxy.oidc.issuer`, and assign the IdP roles from `idpProxy.acl.idpRoles` to the users. Without the client, users
-  cannot log in to the UI.
-* Set `idpProxy.enabled: false` to keep the UI without the proxy.
+The [Consul IdP Proxy](#consul-idp-proxy) is disabled by default, the upgrade does not change the access to the UI. If
+you set `idpProxy.enabled: true`, and `ui.ingress.hosts` or `idpProxy.publicUrl` is set and
+`consulAclConfigurator.enabled` is `true`, the UI Ingress or HTTPRoute points to the proxy, and users log in to the
+Consul UI at the platform IdP. Before you enable the proxy, create the client `idpProxy.oidc.clientId` in the IdP with
+the redirect URI `<publicUrl>/auth/callback`, set `idpProxy.oidc.issuer`, and assign the IdP roles from
+`idpProxy.acl.idpRoles` to the users. Without the client, users cannot log in to the UI.
 
 The proxy rejects requests with a native Consul token and no IdP login. If services call Consul through the UI Ingress or
-HTTPRoute with their own tokens, set `CONSUL_NATIVE_TOKEN_ENABLED: true` before the upgrade, otherwise they get `401`.
+HTTPRoute with their own tokens, set `idpProxy.nativeTokenEnabled: true` when you enable the proxy, otherwise they get
+`401`.
 
 ## CRD Upgrade
 
@@ -2367,19 +2365,19 @@ platform IdP (Keycloak); the proxy exchanges the IdP JWT for a Consul ACL token 
 `X-Consul-Token` to the requests. The session lives in encrypted cookies. The UI Ingress or HTTPRoute (`ui.ingress`)
 points to the proxy instead of the Consul UI service.
 
-The proxy is enabled by default, but it is deployed only when the address of the UI is known (`idpProxy.publicUrl` or
-`ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`: the auth method, policies, roles and binding rules are
-created at deploy time by the Consul ACL Configurator operator. The operator creates the auth method when it starts;
-after a restore of Consul or an ACL reset, restart the operator, see
-[Auth Method Not Found After Restore or ACL Reset](troubleshooting.md#auth-method-not-found-after-restore-or-acl-reset).
+The proxy is disabled by default. With `idpProxy.enabled: true` it is deployed only when the address of the UI is
+known (`idpProxy.publicUrl` or `ui.ingress.hosts`) and `consulAclConfigurator.enabled` is `true`: the auth method,
+policies, roles and binding rules are created at deploy time by the Consul ACL Configurator operator. The operator
+creates the auth method when it starts; after a restore of Consul or an ACL reset, restart the operator, see [Auth
+Method Not Found After Restore or ACL Reset](troubleshooting.md#auth-method-not-found-after-restore-or-acl-reset).
 
-To disable the proxy, set `idpProxy.enabled: false`. The proxy is then not deployed, the UI Ingress or HTTPRoute points to
-Consul directly, and the authentication of the services (`applications-k8s-m2m`, `<prefix>-k8s-auth-method`) does not
-change. If the proxy was enabled before, its auth method (`platform-idp`) is not deleted from Consul automatically.
+With `idpProxy.enabled: false` the proxy is not deployed, the UI Ingress or HTTPRoute points to Consul directly, and
+the authentication of the services (`applications-k8s-m2m`, `<prefix>-k8s-auth-method`) does not change. If the proxy
+was enabled before, its auth method (`platform-idp`) is not deleted from Consul automatically.
 
 | Parameter                                        | Default                                                   | Description                                                                                                                                                                                                                                                                                                                                                   |
 |--------------------------------------------------|-----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `idpProxy.enabled`                               | `true`                                                    | Deploy the proxy.                                                                                                                                                                                                                                                                                                                                             |
+| `idpProxy.enabled`                               | `false`                                                   | Deploy the proxy.                                                                                                                                                                                                                                                                                                                                             |
 | `idpProxy.publicUrl`                             | `""`                                                      | External URL of the Consul UI without a path. Empty: `https://<the first host of ui.ingress.hosts>`. The IdP client must allow the redirect URI `<publicUrl>/auth/callback`.                                                                                                                                                                                  |
 | `idpProxy.oidc.issuer`                           | `"https://infra-keycloak-ops-idp.${CLOUD_PUBLIC_HOST}"`   | External issuer, exactly as in the `iss` claim of the tokens. `${CLOUD_PUBLIC_HOST}` is substituted by the deployment tooling, not by Helm.                                                                                                                                                                                                                   |
 | `idpProxy.oidc.clientId`                         | `consul-ui`                                               | Public client of the IdP (PKCE S256). `consul-ui` is a placeholder, the client must be created in the IdP.                                                                                                                                                                                                                                                    |
@@ -2389,6 +2387,7 @@ change. If the proxy was enabled before, its auth method (`platform-idp`) is not
 | `idpProxy.consul.jwksUrl`                        | `""`                                                      | JWKS URL of the IdP used by Consul. Empty: `<internalUrl or issuer>/protocol/openid-connect/certs`.                                                                                                                                                                                                                                                           |
 | `idpProxy.acl.idpRoles.read`                     | `["consul-read"]`                                         | IdP roles with read access to the key-value store (Consul role `idp-read`, policy `idp-read-policy`). Empty: the level is not created.                                                                                                                                                                                                                        |
 | `idpProxy.acl.idpRoles.admin`                    | `["consul-admin"]`                                        | IdP roles with full access (Consul role `idp-admin`, policy `global-management`). Empty: the level is not created.                                                                                                                                                                                                                                            |
+| `idpProxy.nativeTokenEnabled`                    | `false`                                                   | Accept requests with a native Consul token and no IdP login. `false`: the proxy answers them with `401`, see [Access With a Native Consul Token](#access-with-a-native-consul-token).                                                                                                                                                                         |
 | `idpProxy.cookieSecret.value` / `existingSecret` | `""`                                                      | Key that encrypts the session cookies (at least 32 characters). Empty: the proxy generates a key on the first start and keeps it in the Secret `<fullname>-idp-proxy-session-key`, which is created by the proxy (not by Helm) and survives upgrades and uninstall. To rotate the key, delete that Secret and restart the proxy pods; all users log in again. |
 
 A user with a role from a list gets the access level of the list; a user without any of the roles cannot log in. 
@@ -2406,7 +2405,9 @@ is a token that the client sends itself (for example from `applications-k8s-m2m`
 `X-Consul-Token`, `Authorization` or `?token=`. To allow such requests without the IdP login, install Consul with:
 
 ```yaml
-CONSUL_NATIVE_TOKEN_ENABLED: true
+idpProxy:
+  enabled: true
+  nativeTokenEnabled: true
 ```
 
 The proxy then passes these requests to Consul unchanged, and any valid Consul token works through the Ingress or

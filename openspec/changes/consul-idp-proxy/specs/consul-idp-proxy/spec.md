@@ -202,7 +202,7 @@ native Consul token (see "Native Consul Tokens Are Rejected by Default").
 A native Consul token is a client's own credential: `X-Consul-Token`, an `Authorization` value that is not a JWT of the
 configured issuer, or the `token` query parameter. When `CONSUL_NATIVE_TOKEN_ENABLED` is not `true` (default `false`),
 the proxy SHALL answer a request with a native token and no session cookie with 401 and SHALL NOT call Consul. The chart
-SHALL set the variable from the top-level value `CONSUL_NATIVE_TOKEN_ENABLED`.
+SHALL set the variable from the value `idpProxy.nativeTokenEnabled`.
 
 #### Scenario: Native token with the default settings
 
@@ -373,25 +373,30 @@ tokens or SecretIDs.
 ### Requirement: Helm Deployment
 
 The `consul-service` chart SHALL deploy the proxy (Deployment, Service `<fullname>-idp-proxy` port 80 → 8080, cookie
-Secret) when `idpProxy.enabled` is true, `consulAclConfigurator.enabled` is true and the public URL is known:
-`idpProxy.publicUrl`, or `https://` + the first host of `ui.ingress.hosts`. Otherwise it SHALL deploy none of the proxy
-resources, no `ConsulACL` of the IdP roles and no `IDP_*` variable of the operator, and SHALL leave the UI routing
-unchanged.
+Secret) when `idpProxy.enabled` is true (default `false`), `consulAclConfigurator.enabled` is true and the public URL
+is known: `idpProxy.publicUrl`, or `https://` + the first host of `ui.ingress.hosts`. Otherwise it SHALL deploy none
+of the proxy resources, no `ConsulACL` of the IdP roles and no `IDP_*` variable of the operator, and SHALL leave the
+UI routing unchanged.
 
-#### Scenario: Default values with a UI host
+#### Scenario: Default values
 
-- **WHEN** `ui.ingress.hosts: [{host: consul.example}]` and `idpProxy` has its defaults
+- **WHEN** `idpProxy` has its defaults, with or without a UI host
+- **THEN** nothing of the proxy SHALL be rendered
+
+#### Scenario: Enabled with a UI host
+
+- **WHEN** `ui.ingress.hosts: [{host: consul.example}]` and `idpProxy.enabled: true`
 - **THEN** the proxy SHALL be deployed with `PUBLIC_URL=https://consul.example`, and the UI Ingress / HTTPRoute SHALL
   point to `<fullname>-idp-proxy:80` over plain HTTP
 
 #### Scenario: No UI address
 
-- **WHEN** neither `idpProxy.publicUrl` nor `ui.ingress.hosts` is set
+- **WHEN** `idpProxy.enabled: true` and neither `idpProxy.publicUrl` nor `ui.ingress.hosts` is set
 - **THEN** no proxy resource, no `ConsulACL` of the IdP roles and no `IDP_*` variable of the operator SHALL be rendered
 
 #### Scenario: ACL Configurator disabled
 
-- **WHEN** `consulAclConfigurator.enabled: false` and a UI host is set
+- **WHEN** `idpProxy.enabled: true`, `consulAclConfigurator.enabled: false` and a UI host is set
 - **THEN** nothing of the proxy SHALL be rendered, and the UI Ingress / HTTPRoute SHALL point to the Consul UI service
 
 #### Scenario: Disabled
