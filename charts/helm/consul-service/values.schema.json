@@ -1189,7 +1189,7 @@
                     "default": "10Gi",
                     "$id": "#/properties/server/properties/storage",
                     "title": "The server.storage schema",
-                    "description": "The disk size for configuring the servers' StatefulSet storage"
+                    "description": "The disk size for configuring the servers' StatefulSet storage. Can be increased on upgrade if the StorageClass has `allowVolumeExpansion: true`; decreasing is not supported"
                 },
                 "storageClass": {
                     "type": [
@@ -4744,7 +4744,7 @@
                     "$id": "#/properties/resourceMigration/properties/enabled",
                     "pattern": "^([Tt]rue|[Ff]alse|TRUE|FALSE|-)$",
                     "title": "The resourceMigration.enabled schema",
-                    "description": "When set to `true`, a pre-upgrade `resource-migrator` Job runs before every `helm upgrade` to reconcile annotations on the existing consul-server PVCs (which are owned by the StatefulSet, not by Helm): new keys are added and stale keys (removed from `pvc"
+                    "description": "When set to `true`, a pre-upgrade `resource-migrator` Job runs before every `helm upgrade`. It applies `pvc.metadata.annotations` to the existing consul-server PVCs and increases their size when `server.storage` is increased. If annotations or size changed, the server StatefulSet is deleted with `--cascade=orphan` and recreated by Helm, because `volumeClaimTemplates` are immutable. The backup daemon PVC is managed by Helm and does not require this job."
                 },
                 "resources": {
                     "type": "object",
