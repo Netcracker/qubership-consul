@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: Check if tag exists
         id: check_tag
-        uses: netcracker/qubership-workflow-hub/actions/tag-action@cf536587a99a23b3614aa4db4bdbf13cf36059b6   # v2.8.3
+        uses: netcracker/qubership-workflow-hub/actions/tag-action@4db2f6be38c74391f8206c813febc187f2b7afeb   # v3.3.0
         with:
           tag-name: '${{ inputs.release }}'
           ref: ${{ github.ref }}
@@ -81,7 +81,7 @@ jobs:
         run: |
           echo "IMAGE=${{ matrix.component.name }}" >> $GITHUB_ENV
       - name: Docker build
-        uses: netcracker/qubership-workflow-hub/actions/docker-action@cf536587a99a23b3614aa4db4bdbf13cf36059b6   # v2.8.3
+        uses: netcracker/qubership-workflow-hub/actions/docker-action@4db2f6be38c74391f8206c813febc187f2b7afeb   # v3.3.0
         with:
           ref: ${{ github.ref }}
           download-artifact: false
@@ -116,7 +116,7 @@ jobs:
 
       - name: "Chart release"
         id: update-versions
-        uses:  netcracker/qubership-workflow-hub/actions/charts-values-update-action@ef1c441cc084a98818a0f7376bf9f0557f863d5b
+        uses:  netcracker/qubership-workflow-hub/actions/charts-values-update-action@4db2f6be38c74391f8206c813febc187f2b7afeb   # v3.3.0
         with:
           release-version: ${{ inputs.release }}
           config-file: .github/charts-values-update-config.yaml
@@ -151,7 +151,7 @@ jobs:
           echo "IMAGE_VERSION=${IMAGE_VER}" >> $GITHUB_ENV
 
       - name: Docker build
-        uses: netcracker/qubership-workflow-hub/actions/docker-action@cf536587a99a23b3614aa4db4bdbf13cf36059b6   # v2.8.3
+        uses: netcracker/qubership-workflow-hub/actions/docker-action@4db2f6be38c74391f8206c813febc187f2b7afeb   # v3.3.0
         with:
           ref: release-${{ inputs.release }}
           download-artifact: false
@@ -194,7 +194,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.chart-release.outputs.charts-artifact }}
       - name: "Upload Assets"
-        uses: netcracker/qubership-workflow-hub/actions/assets-action@cf536587a99a23b3614aa4db4bdbf13cf36059b6   # v2.8.3
+        uses: netcracker/qubership-workflow-hub/actions/assets-action@4db2f6be38c74391f8206c813febc187f2b7afeb   # v3.3.0
         with:
           tag: ${{ inputs.release }}
           item-path: "./*.tgz"
