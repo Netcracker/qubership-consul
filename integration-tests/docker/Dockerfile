@@ -43,7 +43,7 @@ RUN apk add --no-cache wget python3 py3-pip
 RUN set -x && apk add --update --no-cache apk-tools && apk upgrade --no-cache --available
 
 RUN set -x \
-    && pip3 install --no-cache-dir --upgrade pip==26.2.1 \
+    && pip3 install --no-cache-dir --upgrade pip==26.2.2 \
     && pip3 install --no-cache-dir \
         "setuptools==83.0.0" \
         "jaraco.context==6.1.0" \
